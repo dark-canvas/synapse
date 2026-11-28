@@ -9,6 +9,7 @@ ALLOWED_MODULES = {
     "core",
     "docs",
     "init",
+    "interrupts",
     "pager",
     "page-based",
     "scheduler",
