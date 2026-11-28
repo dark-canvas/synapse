@@ -12,7 +12,7 @@ use crate::arch::x86_64::pager::PHYSICAL_OFFSET;
 use crate::arch::x86_64::pager::set_mmio;
 use crate::arch::x86_64::pit::timer_delay;
 use crate::arch::x86_64::X86_PAGER;
-use crate::pager::PhysicalAddress;
+use crate::pager::{Pager, PhysicalAddress};
 use crate::pager::VirtualAddress;
 use crate::arch::x86_64::pager::PageType;
 use crate::arch::x86_64::util::registers::get_cr3;
@@ -117,8 +117,28 @@ pub fn init(config: &Config) {
         kernel_ap_entry,
     );
 
+    // TODO: move this into the trampoline struct itself?
     // And identity map it (it must be within the 1st MB such that it's reachable in 16-bit real mode)
-    let _ = X86_PAGER.get().unwrap().map_physical_to_virtual(
+    
+    // Anything allocated by the bootloader was considered static, and 
+    // assumed to be allocated forever... we will actually free the tramponline 
+    // when done with it, though, so we need to first account for it in 
+    // the pager...
+    // TODO: We should just allocate the trampoline in the kernel, possibly by some lambda 
+    // to set properties:
+    //   pager.allocate_4kb_if( |phys| { phys < 1*1024*1024 } )
+    // Using the UEFI firmware is convenient, but it also leaves the page tables used to map 
+    // it as statically allocated which we'd like to avoid:
+    //
+    // (gdb) print_address_indices_mirror 0x9f000
+    // 0x9f000 -> 0, 0, 0, 159
+    // entry = 0x7fef5027 addr = 0x7fef5000 flags = 0x27 ( P RW U A )
+    // entry = 0x7fef4027 addr = 0x7fef4000 flags = 0x27 ( P RW U A )
+    // entry = 0x7fef3027 addr = 0x7fef3000 flags = 0x27 ( P RW U A )
+    // entry = 0x0 addr = 0x0 flags = 0x0 ( )
+    let pager = X86_PAGER.get().unwrap();
+    pager.mark_4kb_allocated(PhysicalAddress(cpu_config.trampoline_address));
+    let _ = pager.map_physical_to_virtual(
         PhysicalAddress(cpu_config.trampoline_address),
         VirtualAddress(cpu_config.trampoline_address),
         PageType::Page4KB,
@@ -204,20 +224,7 @@ pub fn init(config: &Config) {
         }
     }
 
-    let num_cpus = cpu_config.get_num_cpus();
-    let mut num_aps_up = 0;
-    while num_aps_up != num_cpus {
-        num_aps_up = 0;
-        for cpu in 0..num_cpus {
-            let state = CpuState::get(cpu.try_into().unwrap());
-
-            println!("Cpu {} state {}", cpu, state.state as u32);
-            if state.state == State::Initializing {
-                num_aps_up += 1;
-            }
-        }
-        core::hint::spin_loop();
-    }
+    bspCpuState.wait_for_others();
 
     SMP_INITIALIZED.store(true, Ordering::Relaxed);
 }

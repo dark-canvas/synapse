@@ -1,16 +1,16 @@
-pub fn cli() {
+pub fn enable() {
     unsafe {
         core::arch::asm!(
-            "cli",
+            "sti",
             options(nostack, preserves_flags, att_syntax)
         );
     }
 }
 
-pub fn sti() {
+pub fn disable() {
     unsafe {
         core::arch::asm!(
-            "sti",
+            "cli",
             options(nostack, preserves_flags, att_syntax)
         );
     }
