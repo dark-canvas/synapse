@@ -8,7 +8,7 @@ use crate::arch::x86_64::interrupts::{self, InterruptIndex};
 use crate::arch::x86_64::smp::CpuState;
 use crate::pager::VirtualAddress;
 
-pub fn invalidate_page(addr: VirtualAddress) {
+pub fn invalidate_page_local(addr: VirtualAddress) {
     unsafe {
         core::arch::asm!(
             "invlpg 0({0:r})",
@@ -32,7 +32,7 @@ pub extern "x86-interrupt" fn invalidate_page_handler(_stack_frame: InterruptSta
         core::ptr::read_volatile(&invalidate_page_request.addr)
     };
 
-    invalidate_page(addr);
+    invalidate_page_local(addr);
 
     invalidate_page_request.waiting_on.fetch_sub(1, Ordering::Release);
 
@@ -42,7 +42,7 @@ pub extern "x86-interrupt" fn invalidate_page_handler(_stack_frame: InterruptSta
 }
 
 pub fn invalidate_page_smp(addr: VirtualAddress) {
-    invalidate_page(addr);
+    invalidate_page_local(addr);
 
     // TODO: thread sync
     let cpu_state = CpuState::get_local_cpu_state();
@@ -51,18 +51,21 @@ pub fn invalidate_page_smp(addr: VirtualAddress) {
 
     // Acquire lock (disable interrupts on local core first to prevent deadlock!)
     //let _guard = disable_interrupts_and_lock(&SHOOTDOWN_LOCK);
-    interrupts::enable();
+    interrupts::disable();
     unsafe {
         core::ptr::write_volatile(&mut invalidate_page_request.addr.0 as *mut u64, addr.0);
     }
 
     invalidate_page_request.waiting_on.store(cpu_state.get_num_cpus() - 1, Ordering::Release);
 
-    interrupts::disable();
+    interrupts::enable();
     unsafe {
         cpu_state.lapic.send_ipi_all(InterruptIndex::InvalidatePage as u8, AllExcludingSelf)
     };
 
+    // TODO: allow the caller to request whether to wait, or exit immediately?
+    // The next call to invalidate_page_smp should ensure waiting_on == 0 when 
+    // it acquires the mutex
     while invalidate_page_request.waiting_on.load(Ordering::Acquire) != 0 {
         core::hint::spin_loop();
     }
