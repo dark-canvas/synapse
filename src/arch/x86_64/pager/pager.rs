@@ -277,11 +277,8 @@ impl Pager {
             
             // clear out the UEFI firmware's identity mapping of physical memory as we have our own starting 
             // at PHYSICAL_OFFSET, and the construction of the page stacks has made all of the 
-            // [BOOT|RUNTIME]_SERVICES_[CODE|DATA] sections available, so we can't use them anymore
-            // TODO: All of the pages tables which were used for the UEFI memory map were marked as allocated 
-            // by the boot-loader and are therefore skipped when creating the page tables (the memory is seen 
-            // as statically allocated, and not available to the kernel).  We need to iterate all this memory 
-            // and reclaim it for use by the page stacks (note that the UEFI )
+            // [BOOT|RUNTIME]_SERVICES_[CODE|DATA] sections available, so we can't use them anymore (this includes 
+            // all the physical pages the firmware used for page tables)
             pl4_table[0].set_unused();
 
             Pager { 
