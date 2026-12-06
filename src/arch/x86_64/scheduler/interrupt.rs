@@ -5,12 +5,17 @@ use crate::arch::x86_64::x2apic;
 use crate::arch::x86_64::smp::CpuState;
 use crate::scheduler::Scheduler;
 
+unsafe extern "C" {
+    /// Voluntarily called by a task to yield control to the scheduler, which will select the next task to run.
+    pub fn scheduler_restore_task();
+}
+
 #[unsafe(naked)]
 pub extern "x86-interrupt" fn timer_interrupt_handler(stack_frame: InterruptStackFrame)
 {
     /* The stack constructed upon this call from ring 3::
-     * rsp + 32: return stack selector (padded to 8 bytes),
-     * rsp + 24: return rsp
+     * rsp + 32: return stack selector (padded to 8 bytes),  } one if interrupt is 
+     * rsp + 24: return rsp                                  } spawned from user space
      * rsp + 16: return rflags
      * rsp +  8: return code segment
      * rsp +  0: return instruction pointer
@@ -19,7 +24,15 @@ pub extern "x86-interrupt" fn timer_interrupt_handler(stack_frame: InterruptStac
      * Inspecting the RPL of CS can determine whether RSP and SS are there.
      */
     core::arch::naked_asm!(
-        "    push %rdi",
+        "    push %rdi",            // is now (%rsp), 8(%rsp) is rip
+        "    movq 16(%rsp), %rdi",  // therefore 16(%rsp) is CS
+        // need to ensure we're using the kernel gs at this point
+        // but the interrupt could have been called from either ring 0 or ring 3, so we need to swapgs to ensure we're using the kernel gs
+        "    andq $0x3, %rdi",
+        "    cmpq $0x0, %rdi",
+        "    je 10f",           
+        "    swapgs",               // bit 3 set, therefore coming from userland, must swap gs
+        "10:", // TODO: update these labels (ordering)
 
         // calculate the current task pointer by querying the current taskID from the cpu state, 
         // multiply by the size of a Task, and add the task map base address to it.
@@ -88,6 +101,9 @@ pub extern "x86-interrupt" fn timer_interrupt_handler(stack_frame: InterruptStac
         "    movq ${TASK_MAP_BASE}, %rax",
         "    addq %rax, %rdi",           // add the base of the task map
 
+        ".global scheduler_restore_task",
+        "scheduler_restore_task:",
+
         // depending on how we got here, we might be using the tss's rsp0, 
         // or we might be using the current task's rsp.
         // we can continue to use rsp0 to return to either ring0 or ring3, since we've configured
@@ -98,7 +114,7 @@ pub extern "x86-interrupt" fn timer_interrupt_handler(stack_frame: InterruptStac
         // if cs is not ring 0, we need to push ss and rsp first
         // TODO: is cs is ring 0, we still need to restore rsp and ss... where?
         // unconditionally restore rsp here?
-        "    xorq %rcx, %rcx",
+        "    xorq %rcx, %rcx",          // TODO/REVISIT: why is this using bx and cx?  And why zero rcx?
         "    movw {CS_OFFSET}(%rdi), %bx",
         "    movw %bx, %cx",
         "    andw $0x3, %bx",
@@ -115,6 +131,7 @@ pub extern "x86-interrupt" fn timer_interrupt_handler(stack_frame: InterruptStac
         "    push %rax",
         "    movq 56(%rdi), %rax",
         "    push %rax",
+        "    swapgs", // also if returning to userland, swap to the user gs
 
         "4:", // common to both ring 0 and ring 3 return paths, push the rest of the return stack
         "    movq 136(%rdi), %rax",

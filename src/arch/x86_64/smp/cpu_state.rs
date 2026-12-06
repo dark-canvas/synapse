@@ -34,6 +34,10 @@ pub struct CpuState {
     pub scheduler: Scheduler,
     pub lapic: LocalApic,
     pub lapic_timer_ticks_per_ms: u32,
+    // TODO: move these around; order them for cache consistency, 
+    // with the most commonly queried values within the first 64 bytes
+    pub current_kernel_stack_pointer: u64,
+    pub current_user_stack_pointer: u64,
 }
 
 impl CpuState {
@@ -84,16 +88,17 @@ impl CpuState {
 }
 
 // TODO: modify read (movq) based on size of T?
+//       does it matter?  movq vs movb are both the same cycles I think?
 #[allow(dead_code)]
-unsafe fn get_cpu_state_at_offset<T: PrimInt + 'static>(offset: usize) -> T
+unsafe fn get_cpu_state_at_offset<T: PrimInt + 'static, const OFFSET: usize>() -> T
 where
     u64: AsPrimitive<T>,
 {
     let mut val: u64;
     unsafe {
         core::arch::asm!(
-            "movq %gs:(,{offset}), {val}",
-            offset = in(reg) offset,
+            "movq %gs:{offset}, {val}",
+            offset = const OFFSET,
             val = out(reg) val,
             options(att_syntax),
         );
@@ -109,11 +114,15 @@ pub fn get_cpu_id() -> Result<CpuId, ErrCode> {
     if !super::SMP_INITIALIZED.load(Ordering::Relaxed) {
         return Err(ErrCode::Smp(SmpError::NotInitialized));
     }
-    Ok( unsafe { get_cpu_state_at_offset::<u8>( core::mem::offset_of!(CpuState, apic_id) ) } as CpuId )
+    Ok( unsafe {
+        get_cpu_state_at_offset::<u8, { core::mem::offset_of!(CpuState, apic_id) }>()
+    } as CpuId )
 }
 
-/* 
+/*
 pub fn get_current_task_id() -> TaskId {
-    ( unsafe { get_cpu_state_at_offset::<u64>( core::mem::offset_of!(CpuState, current_tid) ) }) as TaskId
+    (unsafe {
+        get_cpu_state_at_offset::<u64, { core::mem::offset_of!(CpuState, current_tid) }>()
+    }) as TaskId
 }
 */

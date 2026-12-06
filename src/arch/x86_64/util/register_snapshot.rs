@@ -1,5 +1,6 @@
 use crate::{KERNEL_START, arch::x86_64::smp::{get_cpu_id, per_cpu_data::get_stack_base}};
 
+// TODO: should this include cs, and ss?  both rsps?  ds?
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
 pub struct RegisterSnapshot {
@@ -10,7 +11,7 @@ pub struct RegisterSnapshot {
     pub rsi: u64,
     pub rdi: u64,
     pub rbp: u64,
-    pub rsp: u64,
+    pub rsp: u64, // REVISIT/TODO: based on the timer interrupt asm this could be rsp0 or rsp3... does it matter?
     pub r8:  u64,
     pub r9:  u64,
     pub r10: u64,

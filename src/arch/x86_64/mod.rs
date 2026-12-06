@@ -1,4 +1,5 @@
 // TODO: this should all be private...
+mod cpu;
 mod gdt;
 mod global_data;
 mod interrupts;
@@ -13,6 +14,7 @@ mod x2apic;
 
 use core::arch::asm;
 
+use crate::arch::x86_64::cpu::CpuFeature;
 use crate::arch::x86_64::scheduler::yield_task;
 use crate::arch::x86_64::syscall::syscall_test_task;
 use crate::arch::x86_64::syscall::perform_syscall_test;
@@ -50,6 +52,15 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
     gdt::init(cpu_id); // setups up the TSS, so needs to be initialized before scheduler and interrupts
     interrupts::init_idt();   // sets up all the execption handlers, so should be done early
 
+    println!("CPU {}", cpu_id);
+    for (feature, name) in 
+        [ (CpuFeature::NoExecute, "NX"), (CpuFeature::SMAP, "SMAP"), (CpuFeature::SMEP, "SMEP") ] {
+        if cpu::supports(feature) {
+            println!("  Enabling {}", name);
+            cpu::enable(feature);
+        }
+    }
+
     // pager needs to be one of the first things created as nearly anything which requires any 
     // of the following will require it:
     // - virtual <-> physical address translation
@@ -64,6 +75,9 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
         GlobalData::init();
         GlobalData::get().task_map = CpuMutex::new( TaskMap::new(*PAGER.borrow_mut()).unwrap() );
     }
+    // TODO: enable SMAP and SMEP
+    // Enable Cr0: WP (bit 16) - prevent kernel from accidentally overwriting read-only kernel pages
+    // Set NX in IA32_EFER bit 11 (bit 0 is system call extensions; already enabled)
 
     interrupts::enable();
 
