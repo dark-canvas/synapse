@@ -313,6 +313,16 @@ impl Pager {
         self.kernel_cr3
     }
 
+    // or create_user_cr3
+    pub fn create_address_space(&self) -> u64 {
+        let pl4_table = self.allocate_4kb_page().unwrap();
+        // clear it
+        // convert to a table
+        // set table[511]
+
+        pl4_table.0
+    }
+
     // TODO: need to determine how to properly account for borrowed pages?
     // For example, if we don't have enough 4kb pages, and we need to borrow from the 2mb stack, 
     // the 2mb stack will allocate us a page, and it will increment the allocated count in its aggregator.

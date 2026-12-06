@@ -28,8 +28,8 @@ pub enum ExceptionStackIndex {
 
 pub const RING_0_CODE_SELECTOR : u16 = 0x08;
 pub const RING_0_DATA_SELECTOR : u16 = 0x10;
-pub const RING_3_DATA_SELECTOR : u16 = 0x20;
-pub const RING_3_CODE_SELECTOR : u16 = 0x28;
+pub const RING_3_DATA_SELECTOR : u16 = 0x20 | 3;
+pub const RING_3_CODE_SELECTOR : u16 = 0x28 | 3;
 pub const TSS_SELECTOR : u16 = 0x30;
 
 // 6 regular descriptors, and one TSS descriptor (which is twice as big)

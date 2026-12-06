@@ -1,8 +1,8 @@
-use core::arch::asm;
+use core::{arch::asm, ffi::CStr};
 
 use x86_64::structures::paging::PageTableFlags;
 
-use crate::{arch::x86_64::{X86_PAGER, gdt::{RING_3_CODE_SELECTOR, RING_3_DATA_SELECTOR}, pager::PageType, smp}, pager::VirtualAddress};
+use crate::{arch::x86_64::{X86_PAGER, gdt::{RING_3_CODE_SELECTOR, RING_3_DATA_SELECTOR}, pager::PageType, scheduler::{yield_task, yield_task_asm}, smp::{self, CpuState}}, pager::VirtualAddress};
 
 // STAR = system target address register
 
@@ -38,25 +38,96 @@ extern "C" fn print_something() {
     //println!("Done");
 }
 
+// TODO: my own err codes...
+extern "sysv64" fn syscall_invalid() -> isize { -38 }
+
+extern "sysv64" fn syscall_exit(return_code: u64) {
+    println!("Exit w/ return code {}", return_code);
+}
+
+#[unsafe(naked)]
+extern "sysv64" fn syscall_yield() {
+    //println!("Yielding from syscall");
+    core::arch::naked_asm!(
+        // skip past the return address on the stack 
+        // yield_task_asm will return to the next task
+        "addq $8, %rsp",
+        "jmp {yield_task}", 
+        yield_task = sym yield_task_asm, 
+        options(att_syntax)
+    );
+}
+
+extern "sysv64" fn syscall_read() {
+
+}
+
+extern "sysv64" fn syscall_write() {
+    
+}
+
+extern "sysv64" fn syscall_resolve(path: &CStr) {
+    
+}
+
 #[unsafe(naked)]
 extern "C" fn syscall_handler()
 {
     // Upon entry:
     //   rax = syscall number
     //   rdi, rsi, rdx, r10, r8, r9 = arguments
+    //   rdi, rsi, rdx, rcx, r8, r9 = sysv64 expected arguments
+    //                  ^^^
+    //                  Adjustment required
     //   rcx = saved userland RIP
     //   r11 = saved userland RFLAGS
     //   rsp = still pointing at userland stack/RSP
     core::arch::naked_asm!(
-        // TODO: convert rax into a pointer and jump to it
+        // TODO: switch stacks
+        "swapgs",
+        "movq %rsp, %gs:{user_rsp_offset}",
+        "movq %gs:{kernel_rsp_offset}, %rsp",
         "push %rcx",
         "push %r11",
-        "callq {HANDLER}",
+        "movq $(5f - 4f) / 4, %rcx",
+        "cmpq %rcx, %rax",
+        "jae 2f",
+
+        "leaq 4f(%rip), %r11",          // base address of the jump table
+        "movslq (%r11, %rax, 4), %rax", // Sign-extend 32-bit offset at (%r11 + %rax * 4) into %rax
+        "addq %rax, %r11",              // add offset to the base address
+        "movq %r10, %rcx",              // sysv64 expects argv4 in rcx (linux syscall puts it in r10... should I do the same?)
+        "callq *%r11",
+        "jmp 3f",
+
+        "2:",
+        "callq {invalid}",
+
+        "3:",
         "popq %r11",
         "popq %rcx",
+        "movq %gs:{user_rsp_offset}, %rsp",
+        "swapgs",
         "sysretq",
 
-        HANDLER = sym print_something,
+        // table of 32-bit offsets from the base (4:) label
+        ".align 4",
+        "4:",
+        ".long {exit} - 4b",
+        ".long {yield} - 4b",
+        ".long {read} - 4b",
+        ".long {write} - 4b",
+        ".long {resolve} - 4b",
+        "5:",
+
+        exit = sym syscall_exit,
+        yield = sym syscall_yield,
+        read = sym syscall_read,
+        write = sym syscall_write,
+        resolve = sym syscall_resolve,
+        invalid = sym syscall_invalid,
+        kernel_rsp_offset = const (core::mem::offset_of!(CpuState, current_kernel_stack_pointer)),
+        user_rsp_offset = const (core::mem::offset_of!(CpuState, current_user_stack_pointer)),
         options(att_syntax)
     );
 }
@@ -88,10 +159,15 @@ pub extern "C" fn syscall_test_task() {
             //"pushq 1f",
             "leaq 1f(%rip), %rax",
             "pushq %rax",
+            "swapgs",
             "iretq",
             "1:",
-            // invoke syscall w/ id == 0
+            // invoke syscall w/ id == 0 (exit, but doesn't currently exit)
             "mov $0, %eax",
+            "movq $5150, %rdi",
+            "syscall",
+            // invoke syscall w/ id == 1 (yield)
+            "mov $1, %eax",
             "syscall",
             "jmp 1b",
             USER_SS = const (RING_3_DATA_SELECTOR | 3),

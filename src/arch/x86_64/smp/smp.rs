@@ -11,7 +11,7 @@ use crate::Address;
 use crate::arch::x86_64::pager::PHYSICAL_OFFSET;
 use crate::arch::x86_64::pager::set_mmio;
 use crate::arch::x86_64::pit::timer_delay;
-use crate::arch::x86_64::X86_PAGER;
+use crate::arch::x86_64::{X86_PAGER, cpu};
 use crate::pager::{Pager, PhysicalAddress};
 use crate::pager::VirtualAddress;
 use crate::arch::x86_64::pager::PageType;
@@ -67,11 +67,11 @@ pub fn init(config: &Config) {
             "movq {}, %rdx",             // full 64-bit CpuState pointer needs to be split...
             "movl $0xc0000101, %ecx",    // IA32_GS_BASE (active gs base)
             "mov %edx, %eax",            // lower 32-bits to eax
-            "shrq $32, %rdx",            // uper 32-bits in edx
+            "shrq $32, %rdx",            // upper 32-bits in edx
             "wrmsr",
             // enable fs/gs base registers
             "movq %cr4, %rax",
-            "orq $0x10000, %rax",    // Set bit 16 (FSGSBASE)
+            "orq $0x10000, %rax",        // Set bit 16 (FSGSBASE)
             "movq %rax, %cr4",            
             in(reg) bspCpuState,
             out("rax") _, out("rdx") _, out("rcx") _,

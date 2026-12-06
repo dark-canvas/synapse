@@ -74,17 +74,18 @@ impl Task {
         // Set the instruction pointer to the trampoline function (RIP is set just for readability, 
         // it's the write to the stack that actually sets the instruction pointer for when this task is resumed)
         self.rip = code_ptr as u64; // Set the instruction pointer to the trampoline function
+        
         let offset = self.kernel_stack.len() - 8; // Reserve space for the return address
         self.kernel_stack[offset..].copy_from_slice(&self.rip.to_le_bytes());
-        //self.registers.rsp = self.kernel_stack.as_ptr() as u64 + offset as u64;
+        
         let stack_top = self.kernel_stack.as_ptr() as u64
             + self.kernel_stack.len() as u64;
-
         self.kernel_stack_pointer = VirtualAddress(stack_top);
         self.registers.rsp = stack_top - 8;
 
         self.rflags = 0x202; // Interrupt Enable flag
         self.cr3 = X86_PAGER.get().unwrap().get_kernel_cr3();
+        // alloc addr space here
         self.cs = CS::get_reg().0;
         self.ss = SS::get_reg().0;
 
