@@ -15,7 +15,6 @@ mod x2apic;
 use core::arch::asm;
 
 use crate::arch::x86_64::cpu::CpuFeature;
-use crate::arch::x86_64::scheduler::yield_task;
 use crate::arch::x86_64::syscall::syscall_test_task;
 use crate::arch::x86_64::syscall::perform_syscall_test;
 use crate::arch::x86_64::x2apic::timer::timer_init;
