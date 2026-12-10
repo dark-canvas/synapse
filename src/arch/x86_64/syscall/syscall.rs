@@ -2,7 +2,16 @@ use core::{arch::asm, ffi::CStr};
 
 use x86_64::structures::paging::PageTableFlags;
 
-use crate::{arch::x86_64::{X86_PAGER, gdt::{RING_3_CODE_SELECTOR, RING_3_DATA_SELECTOR}, pager::PageType, scheduler::{yield_task, yield_task_asm}, smp::{self, CpuState}}, pager::VirtualAddress};
+use crate::{
+    arch::x86_64::{
+        X86_PAGER, 
+        gdt::{RING_3_CODE_SELECTOR, RING_3_DATA_SELECTOR}, 
+        pager::PageType, 
+        scheduler::{ yield_task_asm }, 
+        smp::{self, CpuState}
+    }, 
+    pager::VirtualAddress
+};
 
 // STAR = system target address register
 
@@ -30,13 +39,6 @@ const IA32_EFER	: u32 = 0xC0000080;
 • Function: The Flag Mask Register.
 • Layout: The bits set in the lower 32 bits of IA32_FMASK are automatically cleared in the RFLAGS register when SYSCALL executes, allowing the kernel to start running with a known, clean CPU flag state (such as disabling interrupts via the IF flag). 
 */
-
-extern "C" fn print_something() {
-    println!("Hello from syscall handlers");
-    //let star = unsafe { x86_64::registers::model_specific::Msr::new(0xC000_0081).read() };
-    //println!("STAR={:x}", star);
-    //println!("Done");
-}
 
 // TODO: my own err codes...
 extern "sysv64" fn syscall_invalid() -> isize { -38 }
@@ -87,8 +89,8 @@ extern "C" fn syscall_handler()
         "swapgs",
         "movq %rsp, %gs:{user_rsp_offset}",
         "movq %gs:{kernel_rsp_offset}, %rsp",
-        "push %rcx",
         "push %r11",
+        "push %rcx",
         "movq $(5f - 4f) / 4, %rcx",
         "cmpq %rcx, %rax",
         "jae 2f",
@@ -104,8 +106,8 @@ extern "C" fn syscall_handler()
         "callq {invalid}",
 
         "3:",
-        "popq %r11",
         "popq %rcx",
+        "popq %r11",
         "movq %gs:{user_rsp_offset}, %rsp",
         "swapgs",
         "sysretq",
@@ -217,9 +219,6 @@ pub fn init() {
     unsafe {
         syscall_selectors_msg.write(selector_bases);
     }
-
-    //let star = unsafe { x86_64::registers::model_specific::Msr::new(0xC000_0081).read() };
-    //println!("STAR={:#018x}", star);
 
     // The rest of this we only want to do once...
     let cpu_id = smp::get_cpu_id().unwrap();
