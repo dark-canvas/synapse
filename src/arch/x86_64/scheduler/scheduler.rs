@@ -18,6 +18,7 @@ use crate::arch::x86_64::util::registers::set_cr3;
 use crate::errors::ErrCode;
 use crate::pager::Pager;
 use crate::pager::PAGER;
+use crate::pager::VirtualAddress;
 use crate::scheduler::Scheduler as SchedulerInterface;
 use crate::scheduler::Task as TaskInterface;
 use crate::scheduler::TaskMap as _;
@@ -80,18 +81,6 @@ impl Scheduler {
 
         scheduler
     }
-
-    pub fn new_task<F>(&mut self, f: F) -> Result<(), ErrCode>
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&(dyn Pager + 'static)>> = GlobalData::get().task_map.lock().unwrap();
-        let task: &mut Task = task_map.allocate().unwrap();
-        task.initialize(f);
-        // pager.create_address_space(task);  // sets cr3
-        self.tasks.enqueue(task.get_handle()).unwrap();
-        Ok(())
-    }
 }
 
 impl SchedulerInterface for Scheduler {
@@ -100,9 +89,31 @@ impl SchedulerInterface for Scheduler {
     type TaskMap = TaskMap<&'static dyn Pager>;
     type TaskList = TaskList;
 
+    /* 
     fn add_task(&mut self, task: &Self::Task) -> Result<(), ErrCode> {
         self.tasks.enqueue(task.get_handle()).unwrap();
         Ok(())
+    }
+    */
+
+    fn new_kernel_task<F>(&mut self, func: F) -> Result<Self::TaskHandle, ErrCode>
+    where F: FnOnce() + Send + 'static {
+        let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&(dyn Pager + 'static)>> = GlobalData::get().task_map.lock().unwrap();
+        let task: &mut Task = task_map.allocate().unwrap();
+        task.initialize_kernel_task(func);
+        // pager.create_address_space(task);  // sets cr3
+        self.tasks.enqueue(task.get_handle()).unwrap();
+        Ok(task.get_handle())
+    }
+
+    // TODO: some notion of the address space (CR3)
+    fn new_user_task(&mut self, entry: VirtualAddress) -> Result<Self::TaskHandle, ErrCode> {
+        let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&(dyn Pager + 'static)>> = GlobalData::get().task_map.lock().unwrap();
+        let task: &mut Task = task_map.allocate().unwrap();
+        task.initialize_user_task(entry);
+        // pager.create_address_space(task);  // sets cr3
+        self.tasks.enqueue(task.get_handle()).unwrap();
+        Ok(task.get_handle())
     }
     
     fn get_task_map(&self) -> &crate::sync::cpu_mutex::CpuMutex< Self::TaskMap > {
