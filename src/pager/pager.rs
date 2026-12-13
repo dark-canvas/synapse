@@ -1,4 +1,3 @@
-use atomic_refcell::AtomicRefCell;
 use thiserror::Error;
 use crate::Address;
 use crate::errors::ErrCode;
@@ -6,10 +5,6 @@ use crate::pager::{PhysicalAddress, VirtualAddress};
 
 #[cfg(test)]
 use mockall::*;
-#[cfg(test)]
-use mockall::predicate::*;
-#[cfg(test)]
-use std::sync::LazyLock;
 
 #[allow(dead_code)]
 #[derive(Error, Debug, PartialEq)]
@@ -24,14 +19,21 @@ pub enum PagerError {
     VirtualAddressAlreadyMapped(VirtualAddress),
 }
 
-///static Lazy<&dyn Pager> = Lazy::new(|| { /* pager... */ }
+use super::AddressSpace;
 
-// Defines a generic cross-platform pager implementation usable by certain primitives like page_based_list
-// The pager is global, and so must make use of interior mutability.
+#[cfg(test)]
+pub struct TestAddressSpace;
+
+#[cfg(test)]
+impl AddressSpace for TestAddressSpace {}
+
+// Defines a generic cross-platform pager implementation usable by pager-backed primitives.
 // TODO: page attributes (e.g. read/write, user/supervisor, etc.)
 #[allow(dead_code)]
-#[cfg_attr(test, automock)]
+#[cfg_attr(test, automock(type AddressSpace = TestAddressSpace;))]
 pub trait Pager: Sync {
+    type AddressSpace: AddressSpace;
+
     fn get_page_size(&self) -> usize;
 
     fn get_page_mask(&self) -> Address {
@@ -49,6 +51,8 @@ pub trait Pager: Sync {
         }
         log2
     }
+
+    fn create_address_space(&self) -> Result<Self::AddressSpace, ErrCode>;
 
     fn allocate_physical(&self) -> Result<PhysicalAddress, ErrCode>;
     // Or just use the UEFI crate?
@@ -110,12 +114,18 @@ impl<T> Pager for &T
 where
     T: Pager + ?Sized,
 {
+    type AddressSpace = T::AddressSpace;
+
     fn get_page_size(&self) -> usize {
         (*self).get_page_size()
     }
 
     fn get_page_mask(&self) -> Address {
         (*self).get_page_mask()
+    }
+
+    fn create_address_space(&self) -> Result<Self::AddressSpace, ErrCode> {
+        (*self).create_address_space()
     }
 
     fn allocate_physical(&self) -> Result<PhysicalAddress, ErrCode> {
@@ -153,37 +163,4 @@ where
     fn ensure_mapped_range(&self, virtual_addr: VirtualAddress, length: usize) -> Result<Option<(VirtualAddress, VirtualAddress)>, ErrCode> {
         (*self).ensure_mapped_range(virtual_addr, length)
     }
-}
-struct NullPager{}
-
-impl Pager for NullPager {
-    fn get_page_size(&self) -> usize { 0 }
-    fn allocate_physical(&self) -> Result<PhysicalAddress, ErrCode> { Err(ErrCode::Unimplemented) }
-    fn free_physical(&self, _addr: PhysicalAddress) -> Result<(), ErrCode> { Err(ErrCode::Unimplemented) }
-    fn allocate_virtual(&self, _num: usize, _to_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode> { Err(ErrCode::Unimplemented) }
-    fn free_virtual(&self, _num: usize, _base_addr: VirtualAddress) -> Result<(), ErrCode> { Err(ErrCode::Unimplemented) }
-    fn map_physical_to_virtual(&self, _phys: PhysicalAddress, _virt: VirtualAddress) -> Result<(), ErrCode> { Err(ErrCode::Unimplemented) }
-    fn get_virtual_address(&self, _addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode> { Err(ErrCode::Unimplemented) }
-    fn get_physical_address(&self, _addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode> { Err(ErrCode::Unimplemented) }
-}
-
-// The PAGER static global is expected to be replaced with the real, arch-specific, pager at startup
-static NULL_PAGER: NullPager = NullPager{};
-pub static PAGER: AtomicRefCell<&dyn Pager> = AtomicRefCell::new( &NULL_PAGER );
-
-#[cfg(not(test))]
-pub fn get_pager() -> &'static dyn Pager {
-    *PAGER.borrow()
-}
-
-#[cfg(test)]
-pub static MOCK_PAGER_INSTANCE: LazyLock<MockPager> = LazyLock::new(|| { MockPager::new() } );
-
-// This could be a problem for tests... they run in parallel, and this is a singleton...
-// I could inject it to each consumer, but that's wasteful; an extra pointer which is 
-// technically superfluous.  Not a big deal for big components, but for all the page-based 
-// primitives, it takes up precious space in the page.
-#[cfg(test)]
-pub fn get_pager() -> &'static dyn Pager {
-    &*MOCK_PAGER_INSTANCE
 }

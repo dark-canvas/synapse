@@ -314,13 +314,13 @@ impl Pager {
     }
 
     // or create_user_cr3
-    pub fn create_address_space(&self) -> u64 {
-        let pl4_table = self.allocate_4kb_page().unwrap();
+    fn create_address_space_cr3(&self) -> Result<u64, ErrCode> {
+        let pl4_table = self.allocate_4kb_page().ok_or(ErrCode::OutOfMemory)?;
         // clear it
         // convert to a table
         // set table[511]
 
-        pl4_table.0
+        Ok(pl4_table.0)
     }
 
     // TODO: need to determine how to properly account for borrowed pages?
@@ -849,12 +849,19 @@ impl Pager {
 }
 
 impl PagerInterface for Pager {
+    type AddressSpace = super::X86AddressSpace;
+
     fn get_page_size(&self) -> usize {
         4096
     }
 
     fn get_page_size_log2(&self) -> usize {
         12
+    }
+
+    fn create_address_space(&self) -> Result<Self::AddressSpace, ErrCode> {
+        self.create_address_space_cr3()
+            .map(super::X86AddressSpace::from_cr3)
     }
 
     fn allocate_physical(&self) -> Result<PhysicalAddress, ErrCode> { 

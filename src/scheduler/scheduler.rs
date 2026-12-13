@@ -39,7 +39,81 @@ use super::Task;
 use super::TaskHandle;
 use super::TaskMap;
 use super::TaskList;
+#[cfg(test)]
+use mockall::automock;
+#[cfg(test)]
+use std::boxed::Box;
+
+#[cfg(test)]
+pub struct MockSchedulerTaskHandle;
+
+#[cfg(test)]
+impl TaskHandle for MockSchedulerTaskHandle {
+    fn is_null(&self) -> bool {
+        false
+    }
+
+    fn set_null(&mut self) {}
+}
+
+#[cfg(test)]
+pub struct MockSchedulerTask;
+
+#[cfg(test)]
+impl Task for MockSchedulerTask {
+    type TaskHandle = MockSchedulerTaskHandle;
+
+    fn get_handle(&self) -> Self::TaskHandle {
+        MockSchedulerTaskHandle
+    }
+}
+
+#[cfg(test)]
+pub struct MockSchedulerTaskMap;
+
+#[cfg(test)]
+impl TaskMap for MockSchedulerTaskMap {
+    type Task = MockSchedulerTask;
+    type TaskHandle = MockSchedulerTaskHandle;
+
+    fn allocate(&mut self) -> Result<&'static mut Self::Task, ErrCode> {
+        Err(ErrCode::Unimplemented)
+    }
+
+    fn free(&mut self, _task: &Self::Task) -> Result<(), ErrCode> {
+        Err(ErrCode::Unimplemented)
+    }
+
+    fn get(&self, _handle: Self::TaskHandle) -> Result<&'static Self::Task, ErrCode> {
+        Err(ErrCode::Unimplemented)
+    }
+
+    fn get_mut(&self, _handle: Self::TaskHandle) -> Result<&'static mut Self::Task, ErrCode> {
+        Err(ErrCode::Unimplemented)
+    }
+}
+
+#[cfg(test)]
+pub struct MockSchedulerTaskList;
+
+#[cfg(test)]
+impl TaskList for MockSchedulerTaskList {
+    type TaskHandle = MockSchedulerTaskHandle;
+
+    fn dequeue(&mut self) -> Option<Self::TaskHandle> {
+        None
+    }
+
+    fn enqueue(&mut self, _handle: Self::TaskHandle) {}
+}
+
 // REVISIT: does this interface need to know about the TaskMap at all?
+#[cfg_attr(test, automock(
+    type Task = MockSchedulerTask;
+    type TaskHandle = MockSchedulerTaskHandle;
+    type TaskMap = MockSchedulerTaskMap;
+    type TaskList = MockSchedulerTaskList;
+))]
 pub trait Scheduler {
     type Task: Task;
     type TaskHandle: TaskHandle;
