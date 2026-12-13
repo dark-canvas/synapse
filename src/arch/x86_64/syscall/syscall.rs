@@ -4,13 +4,8 @@ use x86_64::structures::paging::PageTableFlags;
 
 use crate::{
     arch::x86_64::{
-        X86_PAGER, 
-        gdt::{RING_3_CODE_SELECTOR, RING_3_DATA_SELECTOR}, 
-        pager::PageType, 
-        scheduler::{ yield_task_asm }, 
-        smp::{self, CpuState}
-    }, 
-    pager::VirtualAddress
+        X86_PAGER, gdt::{RING_3_CODE_SELECTOR, RING_3_DATA_SELECTOR}, pager::PageType, scheduler::yield_task_asm, smp::{self, CpuState}
+    }, pager::VirtualAddress, scheduler::Task as _
 };
 
 // STAR = system target address register
@@ -149,20 +144,6 @@ pub fn perform_syscall_test() {
 pub extern "C" fn syscall_test_task() {
     unsafe {
         asm!(
-            // drop to ring 3
-            "cli",
-            "pushq ${USER_SS}",
-            //"pushq {USER_RSP}",
-            //"pushq %rsp", // use the same stack for now
-            "pushq $0x400800", // code is copied to 4mb, place the stack midway through that page
-            "pushq $0x202", // rflags
-            //"pushq $0x2", // rflags with interrupts disabled
-            "pushq ${USER_CS}",
-            //"pushq 1f",
-            "leaq 1f(%rip), %rax",
-            "pushq %rax",
-            "swapgs",
-            "iretq",
             "1:",
             // invoke syscall w/ id == 0 (exit, but doesn't currently exit)
             "mov $0, %eax",
@@ -172,8 +153,6 @@ pub extern "C" fn syscall_test_task() {
             "mov $1, %eax",
             "syscall",
             "jmp 1b",
-            USER_SS = const (RING_3_DATA_SELECTOR | 3),
-            USER_CS = const (RING_3_CODE_SELECTOR | 3),
 
             options(att_syntax)
         )

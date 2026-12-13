@@ -12,15 +12,12 @@ mod syscall;
 mod util;
 mod x2apic;
 
-use core::arch::asm;
-
 use crate::arch::x86_64::cpu::CpuFeature;
-use crate::arch::x86_64::syscall::syscall_test_task;
-use crate::arch::x86_64::syscall::perform_syscall_test;
 use crate::arch::x86_64::x2apic::timer::timer_init;
 use crate::pager::PAGER;
 use crate::pager::Pager as _;
 use crate::pager::VirtualAddress;
+use crate::scheduler::Scheduler as SchedulerInterface;
 
 use satus_struct::config::Config;
 use self::pager::Pager;
@@ -115,22 +112,7 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
         X86_PAGER.get().unwrap().free_virtual(
             1, VirtualAddress(cpu_config.trampoline_address)).unwrap();
 
-        // TODO: these each need to have separate stacks!!
-        // as a test, create another task and yield to it, then yield back to the kernel task
-        cpu_state.scheduler.new_task(||
-            {
-                println!("Trying syscall test task...");
-                perform_syscall_test();
-            }).unwrap();
-        /* TODO: enabling this doesn't work 
-        cpu_state.scheduler.new_task(|| 
-            {
-                loop {
-                    println!("Hello from the test task!");
-                    //yield_task();
-                }
-            }).unwrap();
-        */
+        cpu_state.scheduler.new_user_task(VirtualAddress(0x400000)).unwrap();
         pager::run_time_tests(X86_PAGER.get().unwrap());
     } else {
         loop {
