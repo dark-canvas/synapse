@@ -78,3 +78,5 @@ pub use self::run_time_tests::run_time_tests;
 
 mod pager;
 pub use self::pager::Pager;
+mod address_space;
+pub use self::address_space::X86AddressSpace;

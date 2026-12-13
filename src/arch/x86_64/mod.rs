@@ -14,7 +14,6 @@ mod x2apic;
 
 use crate::arch::x86_64::cpu::CpuFeature;
 use crate::arch::x86_64::x2apic::timer::timer_init;
-use crate::pager::PAGER;
 use crate::pager::Pager as _;
 use crate::pager::VirtualAddress;
 use crate::scheduler::Scheduler as SchedulerInterface;
@@ -64,12 +63,13 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
     if is_bsp {
         println!("Creating pager...");
         X86_PAGER.call_once(|| { Pager::new(&config) });
-        *PAGER.borrow_mut() = X86_PAGER.get().unwrap();
         
         // TODO: rename to GlobalState to align with CpuState?
         println!("Creating global data");
         GlobalData::init();
-        GlobalData::get().task_map = CpuMutex::new( TaskMap::new(*PAGER.borrow_mut()).unwrap() );
+        GlobalData::get().task_map = CpuMutex::new(
+            TaskMap::new(X86_PAGER.get().unwrap()).unwrap()
+        );
     }
     // TODO: enable SMAP and SMEP
     // Enable Cr0: WP (bit 16) - prevent kernel from accidentally overwriting read-only kernel pages

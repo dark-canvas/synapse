@@ -1,17 +1,17 @@
-#[cfg(test)]
-pub mod test_helpers;
+mod address_space;
 mod on_demand_array;
 mod on_demand_stack;
+mod pager;
 mod physical_address;
 mod virtual_address;
-mod pager;
+#[cfg(test)]
+pub mod test_helpers;
 
+pub use self::address_space::AddressSpace;
 pub use self::physical_address::PhysicalAddress;
 pub use self::virtual_address::VirtualAddress;
 pub use self::pager::Pager;
 pub use self::pager::PagerError;
-pub use self::pager::PAGER; // TODO: remove this (inject pager to all consumers)
-pub use self::pager::get_pager;
 pub use self::on_demand_array::OnDemandArray;
 pub use self::on_demand_stack::OnDemandStack;
 
