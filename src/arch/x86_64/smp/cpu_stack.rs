@@ -1,6 +1,7 @@
 use crate::types::CpuId;
 use super::per_cpu_data;
-use crate::pager::PAGER;
+use crate::arch::x86_64::X86_PAGER;
+use crate::pager::Pager as _;
 use crate::pager::VirtualAddress;
 
 
@@ -10,7 +11,7 @@ pub struct CpuStack {
 
 impl CpuStack {
     pub fn new(id: CpuId) -> CpuStack {
-        let pager = PAGER.borrow();
+        let pager = X86_PAGER.get().unwrap();
 
         let stack_top = per_cpu_data::get_stack_top(id);
         let num_pages = per_cpu_data::STACK_SIZE / pager.get_page_size();

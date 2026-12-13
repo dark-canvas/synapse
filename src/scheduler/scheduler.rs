@@ -28,17 +28,11 @@
 use crate::errors::ErrCode;
 use crate::pager::VirtualAddress;
 use crate::sync::cpu_mutex::CpuMutex;
-
-// Here, or task.rs?
-enum TaskType {
-    KernelTask,
-    UserTask,
-}
-
 use super::Task;
 use super::TaskHandle;
 use super::TaskMap;
 use super::TaskList;
+
 // REVISIT: does this interface need to know about the TaskMap at all?
 pub trait Scheduler {
     type Task: Task;

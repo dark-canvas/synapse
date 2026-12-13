@@ -15,9 +15,8 @@ use crate::arch::x86_64::scheduler::context_switch::context_switch_handler;
 use crate::arch::x86_64::scheduler::context_switch::scheduler_restore_task;
 use crate::arch::x86_64::smp::per_cpu_data;
 use crate::arch::x86_64::util::registers::set_cr3;
+use crate::arch::x86_64::pager::Pager;
 use crate::errors::ErrCode;
-use crate::pager::Pager;
-use crate::pager::PAGER;
 use crate::pager::VirtualAddress;
 use crate::scheduler::Scheduler as SchedulerInterface;
 use crate::scheduler::Task as TaskInterface;
@@ -45,7 +44,7 @@ pub extern "C" fn scheduler_get_next_task() {
 static SCHEDULER_GET_NEXT_TASK_REF: unsafe extern "C" fn() = scheduler_get_next_task;
 
 pub struct Scheduler {
-    tasks: TaskList,
+    tasks: TaskList<&'static Pager>,
     //pager: &Pager,
 }
 
@@ -53,7 +52,7 @@ pub struct Scheduler {
 impl Default for Scheduler {
     fn default() -> Self {
         Self {
-            tasks: TaskList::new(crate::pager::get_pager()),
+            tasks: TaskList::new(X86_PAGER.get().unwrap()),
         }
     }
 }
@@ -63,7 +62,7 @@ impl Scheduler {
     // REVISIT: pass in the taskmap?  Or continue to get it from GlobalData?
     pub fn new() -> Self {
         let scheduler = Scheduler {
-            tasks: TaskList::new(*PAGER.borrow()),
+            tasks: TaskList::new(X86_PAGER.get().unwrap()),
         };
         // Create a task for what is running right now (i.e., the kernel).  We don't need to initialize 
         // the registers here, as the first time we yield, we'll save off the current state of the kernel.
@@ -86,8 +85,8 @@ impl Scheduler {
 impl SchedulerInterface for Scheduler {
     type Task = Task;
     type TaskHandle = TaskHandle;
-    type TaskMap = TaskMap<&'static dyn Pager>;
-    type TaskList = TaskList;
+    type TaskMap = TaskMap<&'static Pager>;
+    type TaskList = TaskList<&'static Pager>;
 
     /* 
     fn add_task(&mut self, task: &Self::Task) -> Result<(), ErrCode> {
@@ -98,7 +97,7 @@ impl SchedulerInterface for Scheduler {
 
     fn new_kernel_task<F>(&mut self, func: F) -> Result<Self::TaskHandle, ErrCode>
     where F: FnOnce() + Send + 'static {
-        let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&(dyn Pager + 'static)>> = GlobalData::get().task_map.lock().unwrap();
+        let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&'static Pager>> = GlobalData::get().task_map.lock().unwrap();
         let task: &mut Task = task_map.allocate().unwrap();
         task.initialize_kernel_task(func);
         // pager.create_address_space(task);  // sets cr3
@@ -108,7 +107,7 @@ impl SchedulerInterface for Scheduler {
 
     // TODO: some notion of the address space (CR3)
     fn new_user_task(&mut self, entry: VirtualAddress) -> Result<Self::TaskHandle, ErrCode> {
-        let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&(dyn Pager + 'static)>> = GlobalData::get().task_map.lock().unwrap();
+        let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&'static Pager>> = GlobalData::get().task_map.lock().unwrap();
         let task: &mut Task = task_map.allocate().unwrap();
         task.initialize_user_task(entry);
         // pager.create_address_space(task);  // sets cr3

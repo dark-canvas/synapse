@@ -52,9 +52,9 @@ pub struct Task {
     pub io_bitmap: Option<&'static [u8; 8193]>,
 }
 
-pub type TaskList = Queue<&'static dyn Pager, TaskHandle>;
+pub type TaskList<P> = Queue<P, TaskHandle>;
 
-impl TaskListInterface for TaskList {
+impl<P: Pager> TaskListInterface for TaskList<P> {
     type TaskHandle = TaskHandle;
 
     fn dequeue(&mut self) -> Option<Self::TaskHandle> {

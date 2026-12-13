@@ -39,17 +39,18 @@
 //! 2 and one half of the page is added to the head with the element emdedded into it.  The remaining part of the 
 //! page isn't yet used and is placed in the free list, to be used the next time an element is added to the list.
 
-use crate::pager::PAGER;
+use crate::pager::Pager;
 use crate::Address;
 use crate::errors::ErrCode;
 use core::mem;
 use core::ptr;
 
 #[derive(Default)]
-pub struct PageBasedList<T> {
+pub struct PageBasedList<P, T> {
     num_items: usize,
     head: Option<Address>,
     free: Option<Address>,
+    pager: P,
     _phantom: core::marker::PhantomData<T>,
 }
 
@@ -61,9 +62,8 @@ pub struct PageBasedIterator<'a, T> {
 }
 
 #[allow(dead_code)]
-impl<T> PageBasedList<T> {
-    pub fn new() -> Result<Self, ErrCode> {
-        let pager = PAGER.borrow();
+impl<P: Pager, T> PageBasedList<P, T> {
+    pub fn new(pager: P) -> Result<Self, ErrCode> {
         let page_size = pager.get_page_size();
         let node_size = mem::size_of::<Address>() + mem::size_of::<T>();
         
@@ -76,21 +76,21 @@ impl<T> PageBasedList<T> {
             num_items: 0,
             head: None,
             free: None,
+            pager,
             _phantom: core::marker::PhantomData,
         })
     }
 
     pub fn add(&mut self, value: T) -> Result<(), ErrCode> {
-        let pager = PAGER.borrow();
-        let page_size = pager.get_page_size();
+        let page_size = self.pager.get_page_size();
         let node_size = mem::size_of::<Address>() + mem::size_of::<T>();
 
         let node_addr = if let Some(free_addr) = self.free {
             self.free = self.pop_next(free_addr)?;
             free_addr
         } else {
-            let phys = pager.allocate_physical()?;
-            let virt = pager.get_virtual_address(phys)?;
+            let phys = self.pager.allocate_physical()?;
+            let virt = self.pager.get_virtual_address(phys)?;
             
             let remaining = page_size - node_size;
             let num_additional = remaining / node_size;
