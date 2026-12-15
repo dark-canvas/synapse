@@ -26,24 +26,35 @@
 /// scheduler only needs to be concerned with the per-platform logistics of starting and stopping a 
 /// task on the current CPU.
 use crate::errors::ErrCode;
+use crate::pager::AddressSpace;
+use crate::pager::VirtualAddress;
 use crate::sync::cpu_mutex::CpuMutex;
-
 use super::Task;
 use super::TaskHandle;
 use super::TaskMap;
 use super::TaskList;
+
 // REVISIT: does this interface need to know about the TaskMap at all?
 pub trait Scheduler {
     type Task: Task;
     type TaskHandle: TaskHandle;
     type TaskMap: TaskMap;
     type TaskList: TaskList<TaskHandle = Self::TaskHandle>;
-
-    fn add_task(&mut self, task: &Self::Task) -> Result<(), ErrCode>;
+    type AddressSpace: AddressSpace;
 
     // REVISIT: do we really want to expose this?  Do we want to impose that it must be wrapped in a 
     // CpuMutex?
     fn get_task_map(&self) -> &CpuMutex< Self::TaskMap >;
+
+    fn new_kernel_task<F>(&mut self, func: F) -> Result<Self::TaskHandle, ErrCode>
+    where
+        F: FnOnce() + Send + 'static;
+
+    fn new_user_task(
+        &mut self,
+        entry: VirtualAddress,
+        address_space: Self::AddressSpace,
+    ) -> Result<Self::TaskHandle, ErrCode>;
 
     fn get_active_tasks(&mut self) -> &mut Self::TaskList;
 

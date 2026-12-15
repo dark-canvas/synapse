@@ -4,13 +4,8 @@ use x86_64::structures::paging::PageTableFlags;
 
 use crate::{
     arch::x86_64::{
-        X86_PAGER, 
-        gdt::{RING_3_CODE_SELECTOR, RING_3_DATA_SELECTOR}, 
-        pager::PageType, 
-        scheduler::{ yield_task_asm }, 
-        smp::{self, CpuState}
-    }, 
-    pager::VirtualAddress
+        X86_PAGER, gdt::{RING_3_CODE_SELECTOR, RING_3_DATA_SELECTOR}, pager::{PageType, physical_mirror}, scheduler::yield_task_asm, smp::{self, CpuState}
+    }, pager::{Pager, VirtualAddress}, scheduler::{Scheduler as _, Task as _}
 };
 
 // STAR = system target address register
@@ -149,20 +144,6 @@ pub fn perform_syscall_test() {
 pub extern "C" fn syscall_test_task() {
     unsafe {
         asm!(
-            // drop to ring 3
-            "cli",
-            "pushq ${USER_SS}",
-            //"pushq {USER_RSP}",
-            //"pushq %rsp", // use the same stack for now
-            "pushq $0x400800", // code is copied to 4mb, place the stack midway through that page
-            "pushq $0x202", // rflags
-            //"pushq $0x2", // rflags with interrupts disabled
-            "pushq ${USER_CS}",
-            //"pushq 1f",
-            "leaq 1f(%rip), %rax",
-            "pushq %rax",
-            "swapgs",
-            "iretq",
             "1:",
             // invoke syscall w/ id == 0 (exit, but doesn't currently exit)
             "mov $0, %eax",
@@ -172,8 +153,6 @@ pub extern "C" fn syscall_test_task() {
             "mov $1, %eax",
             "syscall",
             "jmp 1b",
-            USER_SS = const (RING_3_DATA_SELECTOR | 3),
-            USER_CS = const (RING_3_CODE_SELECTOR | 3),
 
             options(att_syntax)
         )
@@ -219,6 +198,9 @@ pub fn init() {
     unsafe {
         syscall_selectors_msg.write(selector_bases);
     }
+}
+
+pub fn create_syscall_test_task() {
 
     // The rest of this we only want to do once...
     let cpu_id = smp::get_cpu_id().unwrap();
@@ -230,25 +212,36 @@ pub fn init() {
     println!("Copying syscall test task to 0x400000");
 
     // copy the syscall task into a userspace accessible memory region
+    // TODO: allocate a new address space for this task!
     let syscall_task_addr = syscall_test_task as usize;
     let target_address = 4*1024*1024;
 
     let pager = X86_PAGER.get().unwrap();
     
+    let address_space = pager.create_address_space().unwrap();
     let page = pager.allocate_4kb_page().unwrap();
+    let target_address_mirror = physical_mirror(page.0);
+
     pager.map_physical_to_virtual(
+        &address_space,
         page,
         VirtualAddress(target_address), 
         PageType::Page4KB, 
         PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE).unwrap();
     
     // clear the page for debug purposes
-    unsafe { core::ptr::write_bytes(target_address as *mut u8, 0x0, 4096); }
+    unsafe { core::ptr::write_bytes(target_address_mirror as *mut u8, 0x0, 4096); }
 
     // TODO: need to find exactly how long this is... using 4096 bytes overwrites the zero'ing above
-    let syscall_stask_size = 1024;
+    let syscall_task_size = 1024;
 
-    let syscall_task_slice = unsafe { core::slice::from_raw_parts(syscall_task_addr as *const u8, syscall_stask_size) };
-    let target_slice = unsafe { core::slice::from_raw_parts_mut(target_address as *mut u8, syscall_stask_size) };
+    let syscall_task_slice = unsafe { core::slice::from_raw_parts(syscall_task_addr as *const u8, syscall_task_size) };
+    let target_slice = unsafe { core::slice::from_raw_parts_mut(target_address_mirror as *mut u8, syscall_task_size) };
     target_slice.copy_from_slice(syscall_task_slice);
+
+    let cpu_state = CpuState::get_local_cpu_state();
+    cpu_state.scheduler.new_user_task(
+        VirtualAddress(0x400000),
+        address_space,
+    ).unwrap();
 }

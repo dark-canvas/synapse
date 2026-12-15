@@ -62,7 +62,7 @@ pub use self::sized_page::SizedPage;
 
 mod util;
 pub use self::util::{
-    get_kernel_cr3, get_pl4_table, get_entry, is_1gb_aligned,
+    get_kernel_cr3, get_current_pl4_table, get_entry, is_1gb_aligned,
     is_2mb_aligned, is_4kb_aligned, next_1gb_page, next_2mb_page,
     next_4kb_page, pages_required, physical_mirror, set_mmio,
 };
@@ -78,3 +78,7 @@ pub use self::run_time_tests::run_time_tests;
 
 mod pager;
 pub use self::pager::Pager;
+mod address_space;
+pub use self::address_space::X86AddressSpace;
+
+pub static KERNEL_ADDRESS_SPACE: spin::Once<X86AddressSpace> = spin::Once::new();

@@ -2,9 +2,10 @@ use x86_64::PrivilegeLevel;
 
 use crate::types::CpuId;
 use crate::pager::VirtualAddress;
+use crate::pager::Pager as _;
 use crate::arch::x86_64::gdt::ExceptionStackIndex;
 use crate::arch::x86_64::gdt::GDT_SIZE;
-use crate::pager::PAGER;
+use crate::arch::x86_64::X86_PAGER;
 
 /// Per-CPU Data
 ///
@@ -96,12 +97,12 @@ pub fn get_cpu_state_base(id: CpuId) -> VirtualAddress {
 // TODO: a version of this is duplicated in the bootloader for the BSP (create_kernel_cpu_state)
 // Would be nice to share it somehow
 pub fn create_all(id: CpuId) {
-    let pager = PAGER.borrow();
+    let pager = X86_PAGER.get().unwrap();
 
     let page_size = pager.get_page_size();
     let num_pages = ALLOCATION_SIZE / page_size;
     let per_cpu_base = get_base(id);
-    pager.allocate_virtual(num_pages, per_cpu_base).unwrap();
+    pager.allocate_virtual(&pager.kernel_address_space(), num_pages, per_cpu_base).unwrap();
 
     let non_stack_pages = 2;
     let stack_pages = num_pages - non_stack_pages;

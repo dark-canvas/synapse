@@ -12,7 +12,7 @@ use satus_struct::config::Config;
 use satus_struct::memory_map::{MemoryMap, MemoryRegionType};
 use satus_struct::module_list::ModuleList;
 
-use crate::arch::x86_64::pager::invalidate_page_smp;
+use crate::arch::x86_64::pager::{KERNEL_ADDRESS_SPACE, X86AddressSpace, invalidate_page_smp};
 use crate::errors::ErrCode;
 use crate::logger::{
     FrameBufferLogger, LOG_AGGREGATE_1GB, LOG_AGGREGATE_2MB, LOG_ALLOC_4KB,
@@ -23,7 +23,7 @@ use crate::pager::{PagerError, PhysicalAddress, VirtualAddress};
 use crate::types::Address;
 
 use super::{
-    entry_to_table, get_pl4_table, pages_required, physical_mirror, PageType,
+    entry_to_table, get_current_pl4_table, pages_required, physical_mirror, PageType,
     PAGE_AGGREGATOR_1GB_BASE, PAGE_AGGREGATOR_2MB_BASE, PAGE_AGGREGATOR_512GB_BASE,
     PAGE_OFFSET_MASK_1GB, PAGE_OFFSET_MASK_2MB, PAGE_SIZE_1GB, PAGE_SIZE_2MB,
     PAGE_SIZE_4KB, PAGE_STACK_1GB_BASE, PAGE_STACK_1GB_MAX_PAGES,
@@ -63,6 +63,7 @@ impl PageMapper for Pager {
             };
 
             match self.ensure_mapped_page(
+                &self.kernel_address_space(),
                 VirtualAddress(current_addr), 
                 page_type, 
                 PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE) {
@@ -107,18 +108,21 @@ impl Pager {
         // Map in memory for the aggregators
         // 2mb aggregators == 2mb page
         Self::_map_physical_to_virtual( 
+            &KERNEL_ADDRESS_SPACE.get().unwrap(),
             two_mb_aggregator_base_physical, 
             VirtualAddress(PAGE_AGGREGATOR_2MB_BASE), 
             PageType::Page2MB,
             PageTableFlags::WRITABLE, &mut create_page_table).expect("2MB page for 2MB page aggregator");
         // 1gb aggregator == 4kb page
         Self::_map_physical_to_virtual( 
+            &KERNEL_ADDRESS_SPACE.get().unwrap(),
             one_gb_aggregator_base_physical,
             VirtualAddress(PAGE_AGGREGATOR_1GB_BASE), 
             PageType::Page4KB,
             PageTableFlags::WRITABLE, &mut create_page_table).expect("4KB page for 1GB page aggregator");
         // 512gb aggregator == 4kb page
         Self::_map_physical_to_virtual( 
+            &KERNEL_ADDRESS_SPACE.get().unwrap(),
             five_twelve_gb_allocator_base_physical, 
             VirtualAddress(PAGE_AGGREGATOR_512GB_BASE), 
             PageType::Page4KB,
@@ -165,6 +169,7 @@ impl Pager {
         for i in 0..required_stack_size_in_pages {
             println!("Mapping page {}", i);
             Self::_map_physical_to_virtual(
+                &KERNEL_ADDRESS_SPACE.get().unwrap(),
                 PhysicalAddress((new_page)().expect("Unable to map page stack")), 
                 VirtualAddress(stack_base_address + (i*PAGE_SIZE_4KB) as Address),
                 PageType::Page4KB,
@@ -195,7 +200,14 @@ impl Pager {
     /// construct it in place once on the stack... the former is problematic if there are 
     /// embedded pointers)
     pub fn new(config: &Config) -> Self {
+        // TODO: merge these calls into a single one...
         let (pl4_frame, _flags) = Cr3::read();
+        let (addr, flags) = Cr3::read_raw();
+        let cr3_value = addr.start_address().as_u64() | flags as u64;
+
+        KERNEL_ADDRESS_SPACE.call_once(|| {
+            X86AddressSpace::from_cr3(cr3_value)
+        });
 
         let (width, height) = config.get_framebuffer_dimensions();
         let fb_logger = FrameBufferLogger::new(
@@ -269,9 +281,6 @@ impl Pager {
                     four_kb_page_allocator.get_current().unwrap_or(required_base))
                 .map(PhysicalAddress);
 
-        let (addr, flags) = Cr3::read_raw();
-        let cr3_value = addr.start_address().as_u64() | flags as u64;
-
         unsafe {
             let pl4_table = &mut *(pl4_frame.start_address().as_u64() as *mut PageTable);
             
@@ -314,13 +323,24 @@ impl Pager {
     }
 
     // or create_user_cr3
-    pub fn create_address_space(&self) -> u64 {
-        let pl4_table = self.allocate_4kb_page().unwrap();
+    fn create_address_space_cr3(&self) -> Result<u64, ErrCode> {
+        let pl4_table_phys = self.allocate_4kb_page().ok_or(ErrCode::OutOfMemory)?;
         // clear it
-        // convert to a table
-        // set table[511]
+        unsafe {
+            let pl4_table_addr = physical_mirror(pl4_table_phys.0);
+            core::ptr::write_bytes(pl4_table_addr as *mut u8, 0, 0x1000);
+    
+            // convert to a table
+            let pl4_table = &mut *(pl4_table_addr as *mut PageTable);
 
-        pl4_table.0
+            // copy the kernel memory into the new address space
+            let kernel_pl4 = X86AddressSpace::from_cr3(self.kernel_cr3).get_pl4_table();
+            pl4_table[511] = kernel_pl4[511].clone();
+            // also copy the physical mirror (TODO: ensure this is supervisor only)
+            pl4_table[510] = kernel_pl4[510].clone();
+        }
+
+        Ok(pl4_table_phys.0)
     }
 
     // TODO: need to determine how to properly account for borrowed pages?
@@ -447,6 +467,7 @@ impl Pager {
 
         if stack_1gb.0.top() >= stack_1gb.1 {
             let _ = self.map_physical_to_virtual(
+                &self.kernel_address_space(),
                 self.stack_4kb.lock().0.allocate_page().unwrap(),
                 VirtualAddress(stack_1gb.1),
                 PageType::Page4KB,
@@ -464,6 +485,7 @@ impl Pager {
 
         if stack_2mb.0.top() >= stack_2mb.1 {
             let _ = self.map_physical_to_virtual(
+                &self.kernel_address_space(),
                 self.stack_4kb.lock().0.allocate_page().unwrap(),
                 VirtualAddress(stack_2mb.1),
                 PageType::Page4KB,
@@ -492,6 +514,7 @@ impl Pager {
         if stack_4kb.0.top() >= stack_4kb.1 {
             // TODO: if we're freeing a 4kb page, and the stack is full, can it just extend the top of the stack?
             let _ = Self::_map_physical_to_virtual(
+                &self.kernel_address_space(),
                 stack_4kb.0.allocate_page().unwrap(),
                 VirtualAddress(stack_4kb.1),
                 PageType::Page4KB,
@@ -526,13 +549,13 @@ impl Pager {
         }
     }
 
-    pub fn virtual_to_physical(&self, virtual_addr: VirtualAddress) -> Option<PhysicalAddress> {
+    pub fn virtual_to_physical(&self, addr_space: &X86AddressSpace, virtual_addr: VirtualAddress) -> Option<PhysicalAddress> {
         let pl4_index = (virtual_addr.0 as usize >> 39) & 0o777;
         let pl3_index = (virtual_addr.0 as usize >> 30) & 0o777;
         let pl2_index = (virtual_addr.0 as usize >> 21) & 0o777;
         let pl1_index = (virtual_addr.0 as usize >> 12) & 0o777;
 
-        let pl4_table = get_pl4_table();
+        let pl4_table = addr_space.get_pl4_table();
 
         let pl4_entry = &pl4_table[pl4_index];
         if pl4_entry.is_unused() {
@@ -572,12 +595,13 @@ impl Pager {
 
     pub fn map_physical_to_virtual(
         &self, 
+        addr_space: &X86AddressSpace,
         phys_addr: PhysicalAddress, 
         virtual_addr: VirtualAddress, 
         page_type: PageType,
         flags: x86_64::structures::paging::PageTableFlags) -> Result<(), &'static str> {
         
-        Self::_map_physical_to_virtual( phys_addr, virtual_addr, page_type, flags, 
+        Self::_map_physical_to_virtual( addr_space, phys_addr, virtual_addr, page_type, flags, 
             &mut || { 
                 self.stack_4kb.lock().0.allocate_page().map(
                     |addr| {
@@ -591,6 +615,7 @@ impl Pager {
     }
 
     fn _map_physical_to_virtual<F>(
+        addr_space: &X86AddressSpace,
         phys_addr: PhysicalAddress, 
         virtual_addr: VirtualAddress, 
         page_type: PageType,
@@ -608,7 +633,7 @@ impl Pager {
 
         println!("Mapping physical address 0x{:x} to virtual address 0x{:x} with flags 0x{:?}", phys_addr, virtual_addr, flags);
 
-        let pl4_table = get_pl4_table();
+        let pl4_table = addr_space.get_pl4_table();
 
         let pl4_entry = &mut pl4_table[pl4_index];
         if pl4_entry.is_unused() {
@@ -658,8 +683,8 @@ impl Pager {
         Ok(())
     }
 
-    fn ensure_mapped_page(&self, virtual_addr: VirtualAddress, page_type: PageType, flags: PageTableFlags) -> Result<bool, &'static str> {
-        let pl4_table = get_pl4_table();
+    fn ensure_mapped_page(&self, addr_space: &X86AddressSpace, virtual_addr: VirtualAddress, page_type: PageType, flags: PageTableFlags) -> Result<bool, &'static str> {
+        let pl4_table = addr_space.get_pl4_table();
 
         let pl4_index = (virtual_addr.0 as usize >> 39) & 0o777;
         let pl3_index = (virtual_addr.0 as usize >> 30) & 0o777;
@@ -719,8 +744,8 @@ impl Pager {
         Ok(true)
     }
 
-    fn is_mapped(&self, virtual_addr: VirtualAddress) -> bool {
-        let pl4_table = get_pl4_table();
+    fn is_mapped(&self, addr_space: &X86AddressSpace, virtual_addr: VirtualAddress) -> bool {
+        let pl4_table = addr_space.get_pl4_table();
 
         let pl4_index = (virtual_addr.0 as usize >> 39) & 0o777;
         let pl3_index = (virtual_addr.0 as usize >> 30) & 0o777;
@@ -756,13 +781,13 @@ impl Pager {
         return true;
     }
 
-    fn get_page_entry(&self, virtual_addr: VirtualAddress) -> Option<&'static mut PageTableEntry> {
+    fn get_page_entry(&self, addr_space: &X86AddressSpace, virtual_addr: VirtualAddress) -> Option<&'static mut PageTableEntry> {
         let pl4_index = (virtual_addr.0 as usize >> 39) & 0o777;
         let pl3_index = (virtual_addr.0 as usize >> 30) & 0o777;
         let pl2_index = (virtual_addr.0 as usize >> 21) & 0o777;
         let pl1_index = (virtual_addr.0 as usize >> 12) & 0o777;
 
-        let pl4_table = get_pl4_table();
+        let pl4_table = addr_space.get_pl4_table();
 
         let pl4_entry = &pl4_table[pl4_index];
         if pl4_entry.is_unused() {
@@ -801,7 +826,7 @@ impl Pager {
     }
     
     pub fn show_address_debug(&self, virtual_addr: VirtualAddress) {
-        let pl4_table = get_pl4_table();
+        let pl4_table = get_current_pl4_table();
 
         let pl4_index = (virtual_addr.0 as usize >> 39) & 0o777;
         let pl3_index = (virtual_addr.0 as usize >> 30) & 0o777;
@@ -849,12 +874,25 @@ impl Pager {
 }
 
 impl PagerInterface for Pager {
+    type AddressSpace = super::X86AddressSpace;
+
+    fn kernel_address_space(&self) -> Self::AddressSpace {
+        *super::KERNEL_ADDRESS_SPACE
+            .get()
+            .expect("kernel address space is not initialized")
+    }
+
     fn get_page_size(&self) -> usize {
         4096
     }
 
     fn get_page_size_log2(&self) -> usize {
         12
+    }
+
+    fn create_address_space(&self) -> Result<Self::AddressSpace, ErrCode> {
+        self.create_address_space_cr3()
+            .map(super::X86AddressSpace::from_cr3)
     }
 
     fn allocate_physical(&self) -> Result<PhysicalAddress, ErrCode> { 
@@ -867,18 +905,18 @@ impl PagerInterface for Pager {
     }
 
     // TODO: move into page interface as a provided method
-    fn allocate_virtual(&self, num_pages: usize, base_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode> { 
+    fn allocate_virtual(&self, addr_space: &Self::AddressSpace, num_pages: usize, base_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode> {
         let mut to_addr = base_addr;
         let mut first_mapped : Option<VirtualAddress> = None;
         for _ in 0..num_pages {
-            if !self.is_mapped(to_addr) {
+            if !self.is_mapped(addr_space, to_addr) {
                 println!("0x{:x} not mapped; mapping", to_addr.0);
                 let phys_addr = self.allocate_physical()?;
-                PagerInterface::map_physical_to_virtual(self, phys_addr, to_addr)?;
+                PagerInterface::map_physical_to_virtual(self, addr_space, phys_addr, to_addr)?;
                 if first_mapped.is_none() {
                     first_mapped = Some(to_addr);
                 }
-            }
+            } // TODO: shouldn't this return an error if already mapped?
             to_addr += self.get_page_size();
         }
         if first_mapped.is_none() {
@@ -889,7 +927,7 @@ impl PagerInterface for Pager {
         Ok(first_mapped.unwrap())
     }
 
-    fn free_virtual(&self, _num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode> { 
+    fn free_virtual(&self, addr_space: &Self::AddressSpace, _num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode> {
         // TODO: use _num, for now just...
         assert_eq!(_num, 1);
 
@@ -898,7 +936,7 @@ impl PagerInterface for Pager {
         // behaviour?
         
         // clear the page's present bit
-        let page_entry = self.get_page_entry(base_addr).unwrap();
+        let page_entry = self.get_page_entry(addr_space, base_addr).unwrap();
         let mut not_present = page_entry.flags();
         not_present.remove(PageTableFlags::PRESENT);
         page_entry.set_flags(not_present);
@@ -921,19 +959,22 @@ impl PagerInterface for Pager {
         Ok(())
     }
 
-    fn map_physical_to_virtual(&self, phys_addr: PhysicalAddress, virt_addr: VirtualAddress) -> Result<(), ErrCode> { 
+    fn map_physical_to_virtual(&self, addr_space: &Self::AddressSpace, phys_addr: PhysicalAddress, virt_addr: VirtualAddress) -> Result<(), ErrCode> {
         self.map_physical_to_virtual(
+            addr_space,
             phys_addr, 
             virt_addr, 
             PageType::Page4KB,
             PageTableFlags::WRITABLE).map_err( |_| { ErrCode::Pager(PagerError::UnmappedVirtualAddress(virt_addr)) } ) ;
         Ok(())
     }
-    fn get_virtual_address(&self, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode> { 
+
+    fn get_virtual_address(&self, _addr_space: &Self::AddressSpace, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode> {
         Ok(VirtualAddress(addr.0 + PHYSICAL_OFFSET))
     }
-    fn get_physical_address(&self, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode> {
-        self.virtual_to_physical(addr).ok_or(
+
+    fn get_physical_address(&self, addr_space: &Self::AddressSpace, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode> {
+        self.virtual_to_physical(addr_space, addr).ok_or(
             ErrCode::Pager(PagerError::UnmappedVirtualAddress(addr))
         )
     }

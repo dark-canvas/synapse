@@ -12,18 +12,14 @@ mod syscall;
 mod util;
 mod x2apic;
 
-use core::arch::asm;
-
 use crate::arch::x86_64::cpu::CpuFeature;
-use crate::arch::x86_64::syscall::syscall_test_task;
-use crate::arch::x86_64::syscall::perform_syscall_test;
 use crate::arch::x86_64::x2apic::timer::timer_init;
-use crate::pager::PAGER;
 use crate::pager::Pager as _;
 use crate::pager::VirtualAddress;
+use crate::scheduler::Scheduler as SchedulerInterface;
 
 use satus_struct::config::Config;
-use self::pager::Pager;
+use self::pager::{Pager, KERNEL_ADDRESS_SPACE, X86AddressSpace};
 use self::scheduler::Scheduler;
 use self::smp::{CpuState, State};
 use spin::Once;
@@ -67,12 +63,13 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
     if is_bsp {
         println!("Creating pager...");
         X86_PAGER.call_once(|| { Pager::new(&config) });
-        *PAGER.borrow_mut() = X86_PAGER.get().unwrap();
         
         // TODO: rename to GlobalState to align with CpuState?
         println!("Creating global data");
         GlobalData::init();
-        GlobalData::get().task_map = CpuMutex::new( TaskMap::new(*PAGER.borrow_mut()).unwrap() );
+        GlobalData::get().task_map = CpuMutex::new(
+            TaskMap::new(X86_PAGER.get().unwrap()).unwrap()
+        );
     }
     // TODO: enable SMAP and SMEP
     // Enable Cr0: WP (bit 16) - prevent kernel from accidentally overwriting read-only kernel pages
@@ -113,24 +110,11 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
         
         let cpu_config = cpu_state.get_bootloader_config().get_cpu_config();
         X86_PAGER.get().unwrap().free_virtual(
+            &X86_PAGER.get().unwrap().kernel_address_space(),
             1, VirtualAddress(cpu_config.trampoline_address)).unwrap();
 
-        // TODO: these each need to have separate stacks!!
-        // as a test, create another task and yield to it, then yield back to the kernel task
-        cpu_state.scheduler.new_task(||
-            {
-                println!("Trying syscall test task...");
-                perform_syscall_test();
-            }).unwrap();
-        /* TODO: enabling this doesn't work 
-        cpu_state.scheduler.new_task(|| 
-            {
-                loop {
-                    println!("Hello from the test task!");
-                    //yield_task();
-                }
-            }).unwrap();
-        */
+        syscall::create_syscall_test_task();
+
         pager::run_time_tests(X86_PAGER.get().unwrap());
     } else {
         loop {

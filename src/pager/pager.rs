@@ -1,4 +1,3 @@
-use atomic_refcell::AtomicRefCell;
 use thiserror::Error;
 use crate::Address;
 use crate::errors::ErrCode;
@@ -6,10 +5,6 @@ use crate::pager::{PhysicalAddress, VirtualAddress};
 
 #[cfg(test)]
 use mockall::*;
-#[cfg(test)]
-use mockall::predicate::*;
-#[cfg(test)]
-use std::sync::LazyLock;
 
 #[allow(dead_code)]
 #[derive(Error, Debug, PartialEq)]
@@ -24,15 +19,25 @@ pub enum PagerError {
     VirtualAddressAlreadyMapped(VirtualAddress),
 }
 
-///static Lazy<&dyn Pager> = Lazy::new(|| { /* pager... */ }
+use super::AddressSpace;
 
-// Defines a generic cross-platform pager implementation usable by certain primitives like page_based_list
-// The pager is global, and so must make use of interior mutability.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TestAddressSpace;
+
+#[cfg(test)]
+impl AddressSpace for TestAddressSpace {}
+
+// Defines a generic cross-platform pager implementation usable by pager-backed primitives.
 // TODO: page attributes (e.g. read/write, user/supervisor, etc.)
 #[allow(dead_code)]
-#[cfg_attr(test, automock)]
+#[cfg_attr(test, automock(type AddressSpace = TestAddressSpace;))]
 pub trait Pager: Sync {
+    type AddressSpace: AddressSpace + Copy;
+
     fn get_page_size(&self) -> usize;
+
+    fn kernel_address_space(&self) -> Self::AddressSpace;
 
     fn get_page_mask(&self) -> Address {
         (self.get_page_size() - 1) as Address
@@ -50,24 +55,24 @@ pub trait Pager: Sync {
         log2
     }
 
+    fn create_address_space(&self) -> Result<Self::AddressSpace, ErrCode>;
+
     fn allocate_physical(&self) -> Result<PhysicalAddress, ErrCode>;
     // Or just use the UEFI crate?
     //fn allocate_physical_if<F>(&self, page_cond: F) -> Result<PhysicalAddress, ErrCode>
     //  where F: Fn(PhysicalAddress) -> bool;
     fn free_physical(&self, addr: PhysicalAddress) -> Result<(), ErrCode>;
 
-    fn allocate_virtual(&self, num: usize, to_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode>;
-    fn free_virtual(&self, num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode>;
+    fn allocate_virtual(&self, addr_space: &Self::AddressSpace, num: usize, to_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode>;
+    fn free_virtual(&self, addr_space: &Self::AddressSpace, num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode>;
 
-    fn map_physical_to_virtual(&self, phys: PhysicalAddress, virt: VirtualAddress) -> Result<(), ErrCode>;
+    fn map_physical_to_virtual(&self, addr_space: &Self::AddressSpace, phys: PhysicalAddress, virt: VirtualAddress) -> Result<(), ErrCode>;
 
-    // TODO: at least get physical should reutrn an Option... what about get_virtual?
-    // For portability, they should both return Option
-    fn get_virtual_address(&self, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode>;
-    fn get_physical_address(&self, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode>;
+    fn get_virtual_address(&self, addr_space: &Self::AddressSpace, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode>;
+    fn get_physical_address(&self, addr_space: &Self::AddressSpace, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode>;
 
-    fn ensure_mapped(&self, virtual_addr: VirtualAddress) -> Result<bool, ErrCode> {
-        match self.allocate_virtual(1, virtual_addr) {
+    fn ensure_mapped(&self, addr_space: &Self::AddressSpace, virtual_addr: VirtualAddress) -> Result<bool, ErrCode> {
+        match self.allocate_virtual(addr_space, 1, virtual_addr) {
             Ok(_) => Ok(true),
             Err(ErrCode::Pager(PagerError::VirtualAddressAlreadyMapped(_))) => Ok(false),
             Err(e) => Err(e),
@@ -75,7 +80,7 @@ pub trait Pager: Sync {
     }
 
     // NOTE: this function does not handle multiple mapping ranges
-    fn ensure_mapped_range(&self, virtual_addr: VirtualAddress, length: usize) -> Result<Option<(VirtualAddress, VirtualAddress)>, ErrCode> {
+    fn ensure_mapped_range(&self, addr_space: &Self::AddressSpace, virtual_addr: VirtualAddress, length: usize) -> Result<Option<(VirtualAddress, VirtualAddress)>, ErrCode> {
         if length == 0 {
             return Ok(None);
         }
@@ -90,7 +95,7 @@ pub trait Pager: Sync {
         let mut mapped_end: Option<VirtualAddress> = None;
         for i in 0..num_pages {
             let addr = start_page + (i * page_size);
-            if let Ok(true) = self.ensure_mapped(addr) {
+            if let Ok(true) = self.ensure_mapped(addr_space, addr) {
                 if mapped_begin.is_none() {
                     mapped_begin = Some(addr);
                 }
@@ -110,12 +115,22 @@ impl<T> Pager for &T
 where
     T: Pager + ?Sized,
 {
+    type AddressSpace = T::AddressSpace;
+
     fn get_page_size(&self) -> usize {
         (*self).get_page_size()
     }
 
     fn get_page_mask(&self) -> Address {
         (*self).get_page_mask()
+    }
+
+    fn kernel_address_space(&self) -> Self::AddressSpace {
+        (*self).kernel_address_space()
+    }
+
+    fn create_address_space(&self) -> Result<Self::AddressSpace, ErrCode> {
+        (*self).create_address_space()
     }
 
     fn allocate_physical(&self) -> Result<PhysicalAddress, ErrCode> {
@@ -126,64 +141,31 @@ where
         (*self).free_physical(addr)
     }
 
-    fn allocate_virtual(&self, num: usize, to_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode> {
-        (*self).allocate_virtual(num, to_addr)
+    fn allocate_virtual(&self, addr_space: &Self::AddressSpace, num: usize, to_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode> {
+        (*self).allocate_virtual(addr_space, num, to_addr)
     }
 
-    fn free_virtual(&self, num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode> {
-        (*self).free_virtual(num, base_addr)
+    fn free_virtual(&self, addr_space: &Self::AddressSpace, num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode> {
+        (*self).free_virtual(addr_space, num, base_addr)
     }
 
-    fn map_physical_to_virtual(&self, phys: PhysicalAddress, virt: VirtualAddress) -> Result<(), ErrCode> {
-        (*self).map_physical_to_virtual(phys, virt)
+    fn map_physical_to_virtual(&self, addr_space: &Self::AddressSpace, phys: PhysicalAddress, virt: VirtualAddress) -> Result<(), ErrCode> {
+        (*self).map_physical_to_virtual(addr_space, phys, virt)
     }
 
-    fn get_virtual_address(&self, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode> {
-        (*self).get_virtual_address(addr)
+    fn get_virtual_address(&self, addr_space: &Self::AddressSpace, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode> {
+        (*self).get_virtual_address(addr_space, addr)
     }
 
-    fn get_physical_address(&self, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode> {
-        (*self).get_physical_address(addr)
+    fn get_physical_address(&self, addr_space: &Self::AddressSpace, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode> {
+        (*self).get_physical_address(addr_space, addr)
     }
 
-    fn ensure_mapped(&self, virtual_addr: VirtualAddress) -> Result<bool, ErrCode> {
-        (*self).ensure_mapped(virtual_addr)
+    fn ensure_mapped(&self, addr_space: &Self::AddressSpace, virtual_addr: VirtualAddress) -> Result<bool, ErrCode> {
+        (*self).ensure_mapped(addr_space, virtual_addr)
     }
 
-    fn ensure_mapped_range(&self, virtual_addr: VirtualAddress, length: usize) -> Result<Option<(VirtualAddress, VirtualAddress)>, ErrCode> {
-        (*self).ensure_mapped_range(virtual_addr, length)
+    fn ensure_mapped_range(&self, addr_space: &Self::AddressSpace, virtual_addr: VirtualAddress, length: usize) -> Result<Option<(VirtualAddress, VirtualAddress)>, ErrCode> {
+        (*self).ensure_mapped_range(addr_space, virtual_addr, length)
     }
-}
-struct NullPager{}
-
-impl Pager for NullPager {
-    fn get_page_size(&self) -> usize { 0 }
-    fn allocate_physical(&self) -> Result<PhysicalAddress, ErrCode> { Err(ErrCode::Unimplemented) }
-    fn free_physical(&self, _addr: PhysicalAddress) -> Result<(), ErrCode> { Err(ErrCode::Unimplemented) }
-    fn allocate_virtual(&self, _num: usize, _to_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode> { Err(ErrCode::Unimplemented) }
-    fn free_virtual(&self, _num: usize, _base_addr: VirtualAddress) -> Result<(), ErrCode> { Err(ErrCode::Unimplemented) }
-    fn map_physical_to_virtual(&self, _phys: PhysicalAddress, _virt: VirtualAddress) -> Result<(), ErrCode> { Err(ErrCode::Unimplemented) }
-    fn get_virtual_address(&self, _addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode> { Err(ErrCode::Unimplemented) }
-    fn get_physical_address(&self, _addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode> { Err(ErrCode::Unimplemented) }
-}
-
-// The PAGER static global is expected to be replaced with the real, arch-specific, pager at startup
-static NULL_PAGER: NullPager = NullPager{};
-pub static PAGER: AtomicRefCell<&dyn Pager> = AtomicRefCell::new( &NULL_PAGER );
-
-#[cfg(not(test))]
-pub fn get_pager() -> &'static dyn Pager {
-    *PAGER.borrow()
-}
-
-#[cfg(test)]
-pub static MOCK_PAGER_INSTANCE: LazyLock<MockPager> = LazyLock::new(|| { MockPager::new() } );
-
-// This could be a problem for tests... they run in parallel, and this is a singleton...
-// I could inject it to each consumer, but that's wasteful; an extra pointer which is 
-// technically superfluous.  Not a big deal for big components, but for all the page-based 
-// primitives, it takes up precious space in the page.
-#[cfg(test)]
-pub fn get_pager() -> &'static dyn Pager {
-    &*MOCK_PAGER_INSTANCE
 }
