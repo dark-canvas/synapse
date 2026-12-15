@@ -2,6 +2,7 @@ use x86_64::registers::control::Cr3;
 use x86_64::structures::paging::page_table::PageTableEntry;
 use x86_64::structures::paging::{PageTable, PageTableFlags};
 
+use crate::arch::x86_64::pager::X86AddressSpace;
 use crate::pager::VirtualAddress;
 use crate::types::Address;
 
@@ -23,15 +24,15 @@ pub fn pages_required(size: usize) -> usize {
     (size + (PAGE_SIZE_4KB - 1)) / PAGE_SIZE_4KB
 }
 
-pub fn get_pl4_table() -> &'static mut PageTable {
+pub fn get_current_pl4_table() -> &'static mut PageTable {
     unsafe {
         let (pl4_frame, _flags) = Cr3::read();
         &mut *(physical_mirror(pl4_frame.start_address().as_u64()) as *mut PageTable)
     }
 }
 
-pub fn set_mmio(virtual_addr: VirtualAddress) -> bool {
-    if let Some(entry) = get_entry(virtual_addr) {
+pub fn set_mmio(addr_space: &X86AddressSpace, virtual_addr: VirtualAddress) -> bool {
+    if let Some(entry) = get_entry(addr_space, virtual_addr) {
     
         let new_flags = entry.flags() | (
             PageTableFlags::WRITE_THROUGH & 
@@ -45,13 +46,13 @@ pub fn set_mmio(virtual_addr: VirtualAddress) -> bool {
     return false;
 }
 
-pub fn get_entry(virtual_addr: VirtualAddress) -> Option<&'static mut PageTableEntry> {
+pub fn get_entry(addr_space: &X86AddressSpace, virtual_addr: VirtualAddress) -> Option<&'static mut PageTableEntry> {
     let pl4_index = (virtual_addr.0 as usize >> 39) & 0o777;
     let pl3_index = (virtual_addr.0 as usize >> 30) & 0o777;
     let pl2_index = (virtual_addr.0 as usize >> 21) & 0o777;
     let pl1_index = (virtual_addr.0 as usize >> 12) & 0o777;
 
-    let pl4_table = get_pl4_table();
+    let pl4_table = addr_space.get_pl4_table();
 
     let pl4_entry = &mut pl4_table[pl4_index];
     if pl4_entry.is_unused() {

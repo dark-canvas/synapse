@@ -22,6 +22,7 @@ pub enum PagerError {
 use super::AddressSpace;
 
 #[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TestAddressSpace;
 
 #[cfg(test)]
@@ -32,9 +33,11 @@ impl AddressSpace for TestAddressSpace {}
 #[allow(dead_code)]
 #[cfg_attr(test, automock(type AddressSpace = TestAddressSpace;))]
 pub trait Pager: Sync {
-    type AddressSpace: AddressSpace;
+    type AddressSpace: AddressSpace + Copy;
 
     fn get_page_size(&self) -> usize;
+
+    fn kernel_address_space(&self) -> Self::AddressSpace;
 
     fn get_page_mask(&self) -> Address {
         (self.get_page_size() - 1) as Address
@@ -60,18 +63,16 @@ pub trait Pager: Sync {
     //  where F: Fn(PhysicalAddress) -> bool;
     fn free_physical(&self, addr: PhysicalAddress) -> Result<(), ErrCode>;
 
-    fn allocate_virtual(&self, num: usize, to_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode>;
-    fn free_virtual(&self, num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode>;
+    fn allocate_virtual(&self, addr_space: &Self::AddressSpace, num: usize, to_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode>;
+    fn free_virtual(&self, addr_space: &Self::AddressSpace, num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode>;
 
-    fn map_physical_to_virtual(&self, phys: PhysicalAddress, virt: VirtualAddress) -> Result<(), ErrCode>;
+    fn map_physical_to_virtual(&self, addr_space: &Self::AddressSpace, phys: PhysicalAddress, virt: VirtualAddress) -> Result<(), ErrCode>;
 
-    // TODO: at least get physical should reutrn an Option... what about get_virtual?
-    // For portability, they should both return Option
-    fn get_virtual_address(&self, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode>;
-    fn get_physical_address(&self, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode>;
+    fn get_virtual_address(&self, addr_space: &Self::AddressSpace, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode>;
+    fn get_physical_address(&self, addr_space: &Self::AddressSpace, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode>;
 
-    fn ensure_mapped(&self, virtual_addr: VirtualAddress) -> Result<bool, ErrCode> {
-        match self.allocate_virtual(1, virtual_addr) {
+    fn ensure_mapped(&self, addr_space: &Self::AddressSpace, virtual_addr: VirtualAddress) -> Result<bool, ErrCode> {
+        match self.allocate_virtual(addr_space, 1, virtual_addr) {
             Ok(_) => Ok(true),
             Err(ErrCode::Pager(PagerError::VirtualAddressAlreadyMapped(_))) => Ok(false),
             Err(e) => Err(e),
@@ -79,7 +80,7 @@ pub trait Pager: Sync {
     }
 
     // NOTE: this function does not handle multiple mapping ranges
-    fn ensure_mapped_range(&self, virtual_addr: VirtualAddress, length: usize) -> Result<Option<(VirtualAddress, VirtualAddress)>, ErrCode> {
+    fn ensure_mapped_range(&self, addr_space: &Self::AddressSpace, virtual_addr: VirtualAddress, length: usize) -> Result<Option<(VirtualAddress, VirtualAddress)>, ErrCode> {
         if length == 0 {
             return Ok(None);
         }
@@ -94,7 +95,7 @@ pub trait Pager: Sync {
         let mut mapped_end: Option<VirtualAddress> = None;
         for i in 0..num_pages {
             let addr = start_page + (i * page_size);
-            if let Ok(true) = self.ensure_mapped(addr) {
+            if let Ok(true) = self.ensure_mapped(addr_space, addr) {
                 if mapped_begin.is_none() {
                     mapped_begin = Some(addr);
                 }
@@ -124,6 +125,10 @@ where
         (*self).get_page_mask()
     }
 
+    fn kernel_address_space(&self) -> Self::AddressSpace {
+        (*self).kernel_address_space()
+    }
+
     fn create_address_space(&self) -> Result<Self::AddressSpace, ErrCode> {
         (*self).create_address_space()
     }
@@ -136,31 +141,31 @@ where
         (*self).free_physical(addr)
     }
 
-    fn allocate_virtual(&self, num: usize, to_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode> {
-        (*self).allocate_virtual(num, to_addr)
+    fn allocate_virtual(&self, addr_space: &Self::AddressSpace, num: usize, to_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode> {
+        (*self).allocate_virtual(addr_space, num, to_addr)
     }
 
-    fn free_virtual(&self, num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode> {
-        (*self).free_virtual(num, base_addr)
+    fn free_virtual(&self, addr_space: &Self::AddressSpace, num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode> {
+        (*self).free_virtual(addr_space, num, base_addr)
     }
 
-    fn map_physical_to_virtual(&self, phys: PhysicalAddress, virt: VirtualAddress) -> Result<(), ErrCode> {
-        (*self).map_physical_to_virtual(phys, virt)
+    fn map_physical_to_virtual(&self, addr_space: &Self::AddressSpace, phys: PhysicalAddress, virt: VirtualAddress) -> Result<(), ErrCode> {
+        (*self).map_physical_to_virtual(addr_space, phys, virt)
     }
 
-    fn get_virtual_address(&self, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode> {
-        (*self).get_virtual_address(addr)
+    fn get_virtual_address(&self, addr_space: &Self::AddressSpace, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode> {
+        (*self).get_virtual_address(addr_space, addr)
     }
 
-    fn get_physical_address(&self, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode> {
-        (*self).get_physical_address(addr)
+    fn get_physical_address(&self, addr_space: &Self::AddressSpace, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode> {
+        (*self).get_physical_address(addr_space, addr)
     }
 
-    fn ensure_mapped(&self, virtual_addr: VirtualAddress) -> Result<bool, ErrCode> {
-        (*self).ensure_mapped(virtual_addr)
+    fn ensure_mapped(&self, addr_space: &Self::AddressSpace, virtual_addr: VirtualAddress) -> Result<bool, ErrCode> {
+        (*self).ensure_mapped(addr_space, virtual_addr)
     }
 
-    fn ensure_mapped_range(&self, virtual_addr: VirtualAddress, length: usize) -> Result<Option<(VirtualAddress, VirtualAddress)>, ErrCode> {
-        (*self).ensure_mapped_range(virtual_addr, length)
+    fn ensure_mapped_range(&self, addr_space: &Self::AddressSpace, virtual_addr: VirtualAddress, length: usize) -> Result<Option<(VirtualAddress, VirtualAddress)>, ErrCode> {
+        (*self).ensure_mapped_range(addr_space, virtual_addr, length)
     }
 }

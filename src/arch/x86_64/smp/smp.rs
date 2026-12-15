@@ -8,7 +8,7 @@ use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use crate::Address;
-use crate::arch::x86_64::pager::PHYSICAL_OFFSET;
+use crate::arch::x86_64::pager::{KERNEL_ADDRESS_SPACE, PHYSICAL_OFFSET};
 use crate::arch::x86_64::pager::set_mmio;
 use crate::arch::x86_64::pit::timer_delay;
 use crate::arch::x86_64::{X86_PAGER, cpu};
@@ -95,7 +95,7 @@ pub fn init(config: &Config) {
     let mut lapic_physical_address: Address = madt.local_apic_address.into();
     println!("Local APIC base address: {:#X}", lapic_physical_address);
 
-    let mmio_result = set_mmio(VirtualAddress(lapic_physical_address + PHYSICAL_OFFSET));
+    let mmio_result = set_mmio(&KERNEL_ADDRESS_SPACE.get().unwrap(), VirtualAddress(lapic_physical_address + PHYSICAL_OFFSET));
     println!("MMIO result {}", mmio_result);
 
     // Not sure if we really need to do this, but... 
@@ -139,6 +139,7 @@ pub fn init(config: &Config) {
     let pager = X86_PAGER.get().unwrap();
     pager.mark_4kb_allocated(PhysicalAddress(cpu_config.trampoline_address));
     let _ = pager.map_physical_to_virtual(
+        &pager.kernel_address_space(),
         PhysicalAddress(cpu_config.trampoline_address),
         VirtualAddress(cpu_config.trampoline_address),
         PageType::Page4KB,

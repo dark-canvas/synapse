@@ -26,6 +26,7 @@
 /// scheduler only needs to be concerned with the per-platform logistics of starting and stopping a 
 /// task on the current CPU.
 use crate::errors::ErrCode;
+use crate::pager::AddressSpace;
 use crate::pager::VirtualAddress;
 use crate::sync::cpu_mutex::CpuMutex;
 use super::Task;
@@ -39,6 +40,7 @@ pub trait Scheduler {
     type TaskHandle: TaskHandle;
     type TaskMap: TaskMap;
     type TaskList: TaskList<TaskHandle = Self::TaskHandle>;
+    type AddressSpace: AddressSpace;
 
     // REVISIT: do we really want to expose this?  Do we want to impose that it must be wrapped in a 
     // CpuMutex?
@@ -48,8 +50,11 @@ pub trait Scheduler {
     where
         F: FnOnce() + Send + 'static;
 
-    // TODO: some notion of the address space (CR3)
-    fn new_user_task(&mut self, entry: VirtualAddress) -> Result<Self::TaskHandle, ErrCode>;
+    fn new_user_task(
+        &mut self,
+        entry: VirtualAddress,
+        address_space: Self::AddressSpace,
+    ) -> Result<Self::TaskHandle, ErrCode>;
 
     fn get_active_tasks(&mut self) -> &mut Self::TaskList;
 

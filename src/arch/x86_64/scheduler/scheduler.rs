@@ -16,6 +16,7 @@ use crate::arch::x86_64::scheduler::context_switch::scheduler_restore_task;
 use crate::arch::x86_64::smp::per_cpu_data;
 use crate::arch::x86_64::util::registers::set_cr3;
 use crate::arch::x86_64::pager::Pager;
+use crate::arch::x86_64::pager::X86AddressSpace;
 use crate::errors::ErrCode;
 use crate::pager::VirtualAddress;
 use crate::scheduler::Scheduler as SchedulerInterface;
@@ -51,8 +52,9 @@ pub struct Scheduler {
 // why?
 impl Default for Scheduler {
     fn default() -> Self {
+        let pager = X86_PAGER.get().unwrap();
         Self {
-            tasks: TaskList::new(X86_PAGER.get().unwrap()),
+            tasks: TaskList::new(pager),
         }
     }
 }
@@ -61,8 +63,9 @@ impl Default for Scheduler {
 impl Scheduler {
     // REVISIT: pass in the taskmap?  Or continue to get it from GlobalData?
     pub fn new() -> Self {
+        let pager = X86_PAGER.get().unwrap();
         let scheduler = Scheduler {
-            tasks: TaskList::new(X86_PAGER.get().unwrap()),
+            tasks: TaskList::new(pager),
         };
         // Create a task for what is running right now (i.e., the kernel).  We don't need to initialize 
         // the registers here, as the first time we yield, we'll save off the current state of the kernel.
@@ -87,13 +90,7 @@ impl SchedulerInterface for Scheduler {
     type TaskHandle = TaskHandle;
     type TaskMap = TaskMap<&'static Pager>;
     type TaskList = TaskList<&'static Pager>;
-
-    /* 
-    fn add_task(&mut self, task: &Self::Task) -> Result<(), ErrCode> {
-        self.tasks.enqueue(task.get_handle()).unwrap();
-        Ok(())
-    }
-    */
+    type AddressSpace = X86AddressSpace;
 
     fn new_kernel_task<F>(&mut self, func: F) -> Result<Self::TaskHandle, ErrCode>
     where F: FnOnce() + Send + 'static {
@@ -105,11 +102,14 @@ impl SchedulerInterface for Scheduler {
         Ok(task.get_handle())
     }
 
-    // TODO: some notion of the address space (CR3)
-    fn new_user_task(&mut self, entry: VirtualAddress) -> Result<Self::TaskHandle, ErrCode> {
+    fn new_user_task(
+        &mut self,
+        entry: VirtualAddress,
+        address_space: Self::AddressSpace,
+    ) -> Result<Self::TaskHandle, ErrCode> {
         let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&'static Pager>> = GlobalData::get().task_map.lock().unwrap();
         let task: &mut Task = task_map.allocate().unwrap();
-        task.initialize_user_task(entry);
+        task.initialize_user_task(entry, address_space);
         // pager.create_address_space(task);  // sets cr3
         self.tasks.enqueue(task.get_handle()).unwrap();
         Ok(task.get_handle())

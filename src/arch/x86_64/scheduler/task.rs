@@ -11,6 +11,7 @@ use crate::arch::x86_64::global_data::GlobalData;
 use crate::arch::x86_64::scheduler::TaskHandle;
 use crate::arch::x86_64::util::register_snapshot::RegisterSnapshot;
 use crate::arch::x86_64::X86_PAGER;
+use crate::arch::x86_64::pager::X86AddressSpace;
 use crate::page_based::Queue;
 use crate::pager::Pager;
 use crate::pager::VirtualAddress;
@@ -104,7 +105,11 @@ impl Task {
         // id, stack and io bitmap are initialized when return from the task_map
     }
 
-    pub fn initialize_user_task(&mut self, entry: VirtualAddress) {
+    pub fn initialize_user_task(
+        &mut self,
+        entry: VirtualAddress,
+        address_space: X86AddressSpace,
+    ) {
         self.rip = entry.0;
         
         let stack_top = self.kernel_stack.as_ptr() as u64
@@ -115,8 +120,7 @@ impl Task {
         self.registers.rsp = 0x400800;
 
         self.rflags = 0x202; // Interrupt Enable flag
-        self.cr3 = X86_PAGER.get().unwrap().get_kernel_cr3();
-        // alloc addr space here
+        self.cr3 = address_space.cr3();
         self.cs = RING_3_CODE_SELECTOR;
         self.ss = RING_3_DATA_SELECTOR;
 

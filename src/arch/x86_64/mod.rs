@@ -19,7 +19,7 @@ use crate::pager::VirtualAddress;
 use crate::scheduler::Scheduler as SchedulerInterface;
 
 use satus_struct::config::Config;
-use self::pager::Pager;
+use self::pager::{Pager, KERNEL_ADDRESS_SPACE, X86AddressSpace};
 use self::scheduler::Scheduler;
 use self::smp::{CpuState, State};
 use spin::Once;
@@ -110,9 +110,11 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
         
         let cpu_config = cpu_state.get_bootloader_config().get_cpu_config();
         X86_PAGER.get().unwrap().free_virtual(
+            &X86_PAGER.get().unwrap().kernel_address_space(),
             1, VirtualAddress(cpu_config.trampoline_address)).unwrap();
 
-        cpu_state.scheduler.new_user_task(VirtualAddress(0x400000)).unwrap();
+        syscall::create_syscall_test_task();
+
         pager::run_time_tests(X86_PAGER.get().unwrap());
     } else {
         loop {
