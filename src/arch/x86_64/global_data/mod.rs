@@ -15,8 +15,9 @@ pub struct GlobalData {
 
 impl GlobalData {
     pub fn init() {
+        let pager = X86_PAGER.get().unwrap();
         let num_pages = core::mem::size_of::<GlobalData>() + 4095 / 4096;
-        X86_PAGER.get().unwrap().allocate_virtual(num_pages, KERNEL_GLOBAL_DATA_BASE).unwrap();
+        pager.allocate_virtual(&pager.kernel_address_space(), num_pages, KERNEL_GLOBAL_DATA_BASE).unwrap();
         unsafe { core::ptr::write_bytes(KERNEL_GLOBAL_DATA_BASE.0 as *mut u8, 0x0, num_pages * 4096); }
     }
 

@@ -32,7 +32,7 @@ where
         let offset = core::mem::size_of::<T>() * self.num_items;
         let addr = self.base_address + offset;
         let length = core::mem::size_of::<T>();
-        match self.pager.ensure_mapped_range(addr, length) {
+        match self.pager.ensure_mapped_range(&self.pager.kernel_address_space(), addr, length) {
             Ok(_) => {
                 unsafe { *(addr.0 as *mut T) = item; }
                 self.num_items += 1;
@@ -60,7 +60,7 @@ mod tests {
     use mockall::predicate;
     use std::boxed::Box;
 
-    use crate::pager::VirtualAddress;
+    use crate::pager::{TestAddressSpace, VirtualAddress};
     use crate::pager::test_helpers::TestPager;
     use crate::pager::MockPager;
     use crate::Address;
@@ -80,11 +80,12 @@ mod tests {
         for index in 0..3 {
             pager.expect_ensure_mapped_range()
                 .with(
+                    predicate::eq(TestAddressSpace),
                     predicate::eq(VirtualAddress(base + index * core::mem::size_of::<u32>() as Address)),
                     predicate::eq(core::mem::size_of::<u32>()),
                 )
                 .times(1)
-                .returning(|_, _| Ok(None));
+                .returning(|_, _, _| Ok(None));
         }
 
         let mut stack = OnDemandStack::<_, u32>::new(pager.get_mock(), VirtualAddress(base), 3);
@@ -105,9 +106,13 @@ mod tests {
         let base = backing.as_mut_ptr() as usize as Address;
 
         pager.expect_ensure_mapped_range()
-            .with(predicate::eq(VirtualAddress(base)), predicate::eq(core::mem::size_of::<u32>()))
+            .with(
+                predicate::eq(TestAddressSpace),
+                predicate::eq(VirtualAddress(base)),
+                predicate::eq(core::mem::size_of::<u32>())
+            )
             .times(1)
-            .returning(|_, _| Ok(None));
+            .returning(|_, _, _| Ok(None));
 
         let mut stack = OnDemandStack::<_, u32>::new(pager.get_mock(), VirtualAddress(base), 1);
         assert_eq!(stack.push(10), Ok(()));
@@ -131,9 +136,13 @@ mod tests {
         let mut attempts = 0;
 
         pager.expect_ensure_mapped_range()
-            .with(predicate::eq(VirtualAddress(base)), predicate::eq(core::mem::size_of::<u32>()))
+            .with(
+                predicate::eq(TestAddressSpace),
+                predicate::eq(VirtualAddress(base)),
+                predicate::eq(core::mem::size_of::<u32>())
+            )
             .times(2)
-            .returning(move |_, _| {
+            .returning(move |_, _, _| {
                 attempts += 1;
                 if attempts == 1 { 
                     Err(ErrCode::Unknown) 

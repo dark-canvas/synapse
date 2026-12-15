@@ -8,7 +8,7 @@ use crate::pager::VirtualAddress;
 #[allow(dead_code)]
 pub fn new<P: Pager, T: Default>(pager: &P) -> &'static mut T {
     let phys_address = pager.allocate_physical().unwrap();
-    let result : &'static mut T = unsafe { &mut *(pager.get_virtual_address(phys_address).unwrap().0 as *mut T) };
+    let result : &'static mut T = unsafe { &mut *(pager.get_virtual_address(&pager.kernel_address_space(), phys_address).unwrap().0 as *mut T) };
 
     *result = T::default();
     result
@@ -16,7 +16,7 @@ pub fn new<P: Pager, T: Default>(pager: &P) -> &'static mut T {
 
 #[allow(dead_code)]
 pub fn new_at<P: Pager, T: Default>(pager: &P, addr: VirtualAddress) -> &'static mut T {
-    let virt_address = pager.allocate_virtual(1, addr).unwrap();
+    let virt_address = pager.allocate_virtual(&pager.kernel_address_space(), 1, addr).unwrap();
     let result : &'static mut T = unsafe { &mut *(virt_address.0 as *mut T) };
 
     *result = T::default();
@@ -27,5 +27,5 @@ pub fn new_at<P: Pager, T: Default>(pager: &P, addr: VirtualAddress) -> &'static
 #[allow(dead_code)]
 pub fn delete<P: Pager, T: Default>(pager: &P, page: &T) {
     let page_ptr = page as *const T as Address;
-    let _ = pager.free_virtual(1, VirtualAddress(page_ptr));
+    let _ = pager.free_virtual(&pager.kernel_address_space(), 1, VirtualAddress(page_ptr));
 }
