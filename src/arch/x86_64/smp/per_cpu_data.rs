@@ -102,7 +102,7 @@ pub fn create_all(id: CpuId) {
     let page_size = pager.get_page_size();
     let num_pages = ALLOCATION_SIZE / page_size;
     let per_cpu_base = get_base(id);
-    pager.allocate_virtual(num_pages, per_cpu_base).unwrap();
+    pager.allocate_virtual(&pager.kernel_address_space(), num_pages, per_cpu_base).unwrap();
 
     let non_stack_pages = 2;
     let stack_pages = num_pages - non_stack_pages;

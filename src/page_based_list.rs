@@ -90,7 +90,7 @@ impl<P: Pager, T> PageBasedList<P, T> {
             free_addr
         } else {
             let phys = self.pager.allocate_physical()?;
-            let virt = self.pager.get_virtual_address(phys)?;
+            let virt = self.pager.get_virtual_address(&self.pager.kernel_address_space(), phys)?;
             
             let remaining = page_size - node_size;
             let num_additional = remaining / node_size;
