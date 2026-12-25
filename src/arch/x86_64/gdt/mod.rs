@@ -10,7 +10,7 @@ use x86_64::structures::DescriptorTablePointer;
 use x86_64::instructions::tables::lgdt;
 use spin::Lazy;
 use crate::types::CpuId;
-use crate::arch::x86_64::smp::per_cpu_data;
+use crate::arch::x86_64::smp::per_cpu_data::{self, get_exception_stack_top};
 use crate::arch::x86_64::smp::per_cpu_data::get_exception_stack_base;
 
 // See https://www.kernel.org/doc/Documentation/x86/kernel-stacks for a description of 
@@ -44,7 +44,7 @@ pub unsafe fn create_tss(cpu_id: CpuId) {
     
     // TODO: this isn't correct !?
     (*tss_ptr).privilege_stack_table[0] =
-        VirtAddr::new(per_cpu_data::get_priviledge_stack_base(cpu_id, 0).0);
+        VirtAddr::new(per_cpu_data::get_privilege_stack_base(cpu_id, 0).0);
 
     for stack in [ 
         ExceptionStackIndex::DoubleFaultStackIndex,
@@ -54,7 +54,7 @@ pub unsafe fn create_tss(cpu_id: CpuId) {
 
         (*tss_ptr).interrupt_stack_table[stack as usize] = 
             VirtAddr::new(
-                get_exception_stack_base(cpu_id, stack).0
+                get_exception_stack_top(cpu_id, stack).0
             );
     }
 }

@@ -46,9 +46,7 @@ pub trait Scheduler {
     // CpuMutex?
     fn get_task_map(&self) -> &CpuMutex< Self::TaskMap >;
 
-    fn new_kernel_task<F>(&mut self, func: F) -> Result<Self::TaskHandle, ErrCode>
-    where
-        F: FnOnce() + Send + 'static;
+    fn new_kernel_task(&mut self, func: fn()) -> Result<Self::TaskHandle, ErrCode>;
 
     fn new_user_task(
         &mut self,

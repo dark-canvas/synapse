@@ -60,7 +60,7 @@ unsafe impl<T, const RECURSIVE: bool> Send for CpuMutex<T, RECURSIVE> {}
 #[cfg(not(test))]
 fn get_cpu_id() -> u32 {
     // if SMP isn't initialized (returns an error) assume we're on the BSP
-    crate::arch::x86_64::smp::get_cpu_id().unwrap_or(0)
+    crate::arch::get_cpu_id().unwrap_or(0)
 }
 
 #[cfg(test)]

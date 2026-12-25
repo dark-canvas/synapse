@@ -15,6 +15,7 @@ extern crate std;
 mod logger;
 
 mod arch;
+mod idle;
 mod errors;
 mod page_based;
 mod page_based_list;

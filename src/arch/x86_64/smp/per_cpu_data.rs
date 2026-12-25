@@ -60,12 +60,16 @@ pub fn get_stack_base(id: CpuId) -> VirtualAddress {
     get_base(id) + ALLOCATION_SIZE
 }
 
-pub fn get_priviledge_stack_base(id: CpuId, privilege_level: u8) -> VirtualAddress {
+pub fn get_privilege_stack_base(id: CpuId, privilege_level: u8) -> VirtualAddress {
     get_exception_stack_base(id, ExceptionStackIndex::ExceptionStackIndexCount) + (privilege_level as usize * EXCEPTION_STACK_SIZE)
 }
 
 pub fn get_exception_stack_base(id: CpuId, which: ExceptionStackIndex) -> VirtualAddress {
     get_base(id) + PER_CPU_STATE_ALLOCATION + GDT_TSS_ALLOCATION + (which as usize * EXCEPTION_STACK_SIZE)
+}
+
+pub fn get_exception_stack_top(id: CpuId, which: ExceptionStackIndex) -> VirtualAddress {
+    get_exception_stack_base(id, which) + EXCEPTION_STACK_SIZE
 }
 
 pub fn get_tss_base(id: CpuId) -> VirtualAddress {
@@ -125,7 +129,7 @@ mod tests {
         assert_eq!(get_exception_stack_base(bsp, ExceptionStackIndex::NmiStackIndex), VirtualAddress(0xFFFFFFF000006000));
         assert_eq!(get_exception_stack_base(bsp, ExceptionStackIndex::DebugStackIndex), VirtualAddress(0xFFFFFFF00000a000));
         assert_eq!(get_exception_stack_base(bsp, ExceptionStackIndex::MceStackIndex), VirtualAddress(0xFFFFFFF00000e000));
-        assert_eq!(get_priviledge_stack_base(bsp, 0), VirtualAddress(0xFFFFFFF000012000));
+        assert_eq!(get_privilege_stack_base(bsp, 0), VirtualAddress(0xFFFFFFF000012000));
         assert_eq!(get_tss_base(bsp), VirtualAddress(0xFFFFFFF000001040));
         assert_eq!(get_gdt_base(bsp), VirtualAddress(0xFFFFFFF000001000));
         assert_eq!(get_cpu_state_base(bsp), VirtualAddress(0xFFFFFFF000000000));
@@ -139,7 +143,7 @@ mod tests {
         assert_eq!(get_exception_stack_base(cpu, ExceptionStackIndex::NmiStackIndex), VirtualAddress(0xFFFFFFF000306000));
         assert_eq!(get_exception_stack_base(cpu, ExceptionStackIndex::DebugStackIndex), VirtualAddress(0xFFFFFFF00030a000));
         assert_eq!(get_exception_stack_base(cpu, ExceptionStackIndex::MceStackIndex), VirtualAddress(0xFFFFFFF00030e000));
-        assert_eq!(get_priviledge_stack_base(cpu, 0), VirtualAddress(0xFFFFFFF000312000));
+        assert_eq!(get_privilege_stack_base(cpu, 0), VirtualAddress(0xFFFFFFF000312000));
         assert_eq!(get_tss_base(cpu), VirtualAddress(0xFFFFFFF000301040));
         assert_eq!(get_gdt_base(cpu), VirtualAddress(0xFFFFFFF000301000));
         assert_eq!(get_cpu_state_base(cpu), VirtualAddress(0xFFFFFFF000300000));

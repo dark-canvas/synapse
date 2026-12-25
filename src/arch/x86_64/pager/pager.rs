@@ -31,7 +31,7 @@ use super::{
     PAGE_STACK_4KB_MAX_PAGES, PHYSICAL_OFFSET, PAGER_MAX_SUPPORTED_MEMORY,
 };
 use super::page_iterator::PageIterator;
-use super::page_stack::{PageMapper, PageStack};
+use super::page_stack::{PageMapper, PageStack, ADDRESSES_PER_PAGE};
 
 
 pub struct Pager {
@@ -261,6 +261,42 @@ impl Pager {
         let (top_of_4kb_stack, top_of_2mb_stack, top_of_1gb_stack) = 
             Self::map_in_page_stacks_memory(&mmap, &mut four_kb_page_allocator);
 
+        let mapped_stack_capacity = |base: Address, top: Address, maximum: usize| {
+            assert!(top >= base, "mapped page-stack end is below its base");
+            let mapped_bytes = (top - base) as usize;
+            let entry_size = core::mem::size_of::<PhysicalAddress>();
+            assert_eq!(mapped_bytes % entry_size, 0, "page-stack mapping is not entry-aligned");
+            let capacity = mapped_bytes / entry_size;
+            assert!(
+                capacity <= maximum,
+                "mapped page-stack capacity {} exceeds configured maximum {}",
+                capacity,
+                maximum
+            );
+            capacity
+        };
+        let capacity_4kb = mapped_stack_capacity(
+            PAGE_STACK_4KB_BASE,
+            top_of_4kb_stack,
+            PAGE_STACK_4KB_MAX_PAGES,
+        );
+        let capacity_2mb = mapped_stack_capacity(
+            PAGE_STACK_2MB_BASE,
+            top_of_2mb_stack,
+            PAGE_STACK_2MB_MAX_PAGES,
+        );
+        let capacity_1gb = mapped_stack_capacity(
+            PAGE_STACK_1GB_BASE,
+            top_of_1gb_stack,
+            PAGE_STACK_1GB_MAX_PAGES,
+        );
+        let aggregator_buckets_4kb =
+            (PAGE_STACK_4KB_MAX_PAGES + ADDRESSES_PER_PAGE - 1) / ADDRESSES_PER_PAGE;
+        let aggregator_buckets_2mb =
+            (PAGE_STACK_2MB_MAX_PAGES + ADDRESSES_PER_PAGE - 1) / ADDRESSES_PER_PAGE;
+        let aggregator_buckets_1gb =
+            (PAGE_STACK_1GB_MAX_PAGES + ADDRESSES_PER_PAGE - 1) / ADDRESSES_PER_PAGE;
+
         // The act of creating the page stacks will have consumed some of the available 4kb pages, so we need to
         // exclude those from the page iterator we use to populate the 4kb stack, otherwise we'll end up pushing 
         // pages onto the stack which could be in ues as page tables/dircetories, or mapped in to the page stack itself.
@@ -293,21 +329,24 @@ impl Pager {
             Pager { 
                 stack_1gb: Mutex::new( 
                     (
-                        PageStack::<PAGE_SIZE_1GB>::new(PAGE_STACK_1GB_BASE, PAGE_STACK_1GB_MAX_PAGES, PAGE_AGGREGATOR_512GB_BASE,
+                        PageStack::<PAGE_SIZE_1GB>::new(PAGE_STACK_1GB_BASE, capacity_1gb, PAGE_AGGREGATOR_512GB_BASE,
+                            aggregator_buckets_1gb,
                             available_1gb_pages),
                         top_of_1gb_stack
                     )
                 ),
                 stack_2mb: Mutex::new(
                     (
-                        PageStack::<PAGE_SIZE_2MB>::new(PAGE_STACK_2MB_BASE, PAGE_STACK_2MB_MAX_PAGES, PAGE_AGGREGATOR_1GB_BASE,
+                        PageStack::<PAGE_SIZE_2MB>::new(PAGE_STACK_2MB_BASE, capacity_2mb, PAGE_AGGREGATOR_1GB_BASE,
+                            aggregator_buckets_2mb,
                             available_2mb_pages),
                         top_of_2mb_stack
                     )
                 ),
                 stack_4kb: Mutex::new( 
                     (
-                        PageStack::<PAGE_SIZE_4KB>::new(PAGE_STACK_4KB_BASE, PAGE_STACK_4KB_MAX_PAGES, PAGE_AGGREGATOR_2MB_BASE,
+                        PageStack::<PAGE_SIZE_4KB>::new(PAGE_STACK_4KB_BASE, capacity_4kb, PAGE_AGGREGATOR_2MB_BASE,
+                            aggregator_buckets_4kb,
                             available_4kb_pages),
                         top_of_4kb_stack
                     )
@@ -631,7 +670,7 @@ impl Pager {
         let pl2_index = ((virtual_addr >> 21) & 0o777) as usize;
         let pl1_index = ((virtual_addr >> 12) & 0o777) as usize;
 
-        println!("Mapping physical address 0x{:x} to virtual address 0x{:x} with flags 0x{:?}", phys_addr, virtual_addr, flags);
+        //println!("Mapping physical address 0x{:x} to virtual address 0x{:x} with flags 0x{:?}", phys_addr, virtual_addr, flags);
 
         let pl4_table = addr_space.get_pl4_table();
 
@@ -910,7 +949,7 @@ impl PagerInterface for Pager {
         let mut first_mapped : Option<VirtualAddress> = None;
         for _ in 0..num_pages {
             if !self.is_mapped(addr_space, to_addr) {
-                println!("0x{:x} not mapped; mapping", to_addr.0);
+                //println!("0x{:x} not mapped; mapping", to_addr.0);
                 let phys_addr = self.allocate_physical()?;
                 PagerInterface::map_physical_to_virtual(self, addr_space, phys_addr, to_addr)?;
                 if first_mapped.is_none() {
@@ -1072,6 +1111,9 @@ mod tests {
             let page_aggregator_512gb_memory = vec![PageBucket{allocated:0, available:0}; 4096].into_boxed_slice();
             let page_aggregator_1gb_memory = vec![PageBucket{allocated:0, available:0}; 4096].into_boxed_slice();
             let page_aggregator_2mb_memory = vec![PageBucket{allocated:0, available:0}; 262144].into_boxed_slice();
+            let page_aggregator_512gb_memory_len = page_aggregator_512gb_memory.len();
+            let page_aggregator_1gb_memory_len = page_aggregator_1gb_memory.len();
+            let page_aggregator_2mb_memory_len = page_aggregator_2mb_memory.len();
 
             let page_aggregator_512gb_memory_addr = (Box::into_raw(page_aggregator_512gb_memory) as *mut Address) as Address;
             let page_aggregator_1gb_memory_addr = (Box::into_raw(page_aggregator_1gb_memory) as *mut Address) as Address;
@@ -1084,8 +1126,9 @@ mod tests {
                         (
                             PageStack::<PAGE_SIZE_1GB>::new(
                                 stack_1gb_memory_addr as Address,
-                                PAGE_STACK_1GB_MAX_PAGES,
+                                total_1gb_stack_addresses,
                                 page_aggregator_512gb_memory_addr as Address,
+                                page_aggregator_512gb_memory_len,
                                 (first_1gb_address..(first_1gb_address + (config.count_1gb_pages * PAGE_SIZE_1GB) as Address))
                                     .step_by(PAGE_SIZE_1GB as usize)
                                     .map(PhysicalAddress)),
@@ -1096,8 +1139,9 @@ mod tests {
                         (
                             PageStack::<PAGE_SIZE_2MB>::new(
                                 stack_2mb_memory_addr as Address,
-                                PAGE_STACK_2MB_MAX_PAGES,
+                                total_2mb_stack_addresses,
                                 page_aggregator_1gb_memory_addr as Address,
+                                page_aggregator_1gb_memory_len,
                                 (first_2mb_address..(first_2mb_address + (config.count_2mb_pages * PAGE_SIZE_2MB) as Address))
                                     .step_by(PAGE_SIZE_2MB as usize)
                                     .map(PhysicalAddress)),
@@ -1108,8 +1152,9 @@ mod tests {
                         (
                             PageStack::<PAGE_SIZE_4KB>::new(
                                 stack_4kb_memory_addr as Address,
-                                PAGE_STACK_4KB_MAX_PAGES,
+                                total_4kb_stack_addresses,
                                 page_aggregator_2mb_memory_addr as Address,
+                                page_aggregator_2mb_memory_len,
                                 (first_4kb_address..(first_4kb_address + (config.count_4kb_pages * PAGE_SIZE_4KB) as Address))
                                     .step_by(PAGE_SIZE_4KB as usize)
                                     .map(PhysicalAddress)),

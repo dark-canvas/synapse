@@ -9,6 +9,7 @@ use super::super::smp::CpuState;
 use crate::arch::x86_64::X86_PAGER;
 use crate::arch::x86_64::gdt::RING_0_CODE_SELECTOR;
 use crate::arch::x86_64::gdt::RING_0_DATA_SELECTOR;
+use crate::arch::x86_64::interrupts::DisableGuard;
 use crate::arch::x86_64::scheduler::TaskHandle;
 use crate::arch::x86_64::scheduler::context_switch::ContextSwitchSource;
 use crate::arch::x86_64::scheduler::context_switch::context_switch_handler;
@@ -92,10 +93,14 @@ impl SchedulerInterface for Scheduler {
     type TaskList = TaskList<&'static Pager>;
     type AddressSpace = X86AddressSpace;
 
-    fn new_kernel_task<F>(&mut self, func: F) -> Result<Self::TaskHandle, ErrCode>
-    where F: FnOnce() + Send + 'static {
+    fn new_kernel_task(&mut self, func: fn()) -> Result<Self::TaskHandle, ErrCode> {
+        // TODO... need a better way to handle this:
+        let _disable_interrupts = DisableGuard::new();
+        // NOTE: holds a global lock... as long as this is held.
+        // scheduler::switch_to_task also tries to get this lock, which will then be blocked
         let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&'static Pager>> = GlobalData::get().task_map.lock().unwrap();
         let task: &mut Task = task_map.allocate().unwrap();
+        drop(task_map);
         task.initialize_kernel_task(func);
         // pager.create_address_space(task);  // sets cr3
         self.tasks.enqueue(task.get_handle()).unwrap();
@@ -107,8 +112,10 @@ impl SchedulerInterface for Scheduler {
         entry: VirtualAddress,
         address_space: Self::AddressSpace,
     ) -> Result<Self::TaskHandle, ErrCode> {
+        let _disable_interrupts = DisableGuard::new();
         let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&'static Pager>> = GlobalData::get().task_map.lock().unwrap();
         let task: &mut Task = task_map.allocate().unwrap();
+        drop(task_map);
         task.initialize_user_task(entry, address_space);
         // pager.create_address_space(task);  // sets cr3
         self.tasks.enqueue(task.get_handle()).unwrap();
@@ -130,8 +137,10 @@ impl SchedulerInterface for Scheduler {
         // Add the former current task back to the end (TODO: if still able to run)
         self.tasks.enqueue(cpu_state.current_tid).unwrap();
 
+        // Locks the same global mutex...
         let task_map = GlobalData::get().task_map.lock().unwrap();
         let task = task_map.get(task_handle).unwrap();
+        drop(task_map); // drop the lock as soon as possible
 
         // update the kernel stack
         let tss = per_cpu_data::get_tss(cpu_id);

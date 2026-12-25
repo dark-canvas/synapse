@@ -19,20 +19,11 @@ use crate::scheduler::Task as TaskInterface;
 use crate::scheduler::TaskHandle as TaskHandleInterface;
 use crate::scheduler::TaskList as TaskListInterface;
 use crate::scheduler::TaskMap as _;
-use crate::scheduler::TaskType;
 
-// C function (therefore can get a function pointer to it) that acts as a trampoline 
-// to call a Rust closure. The closure is passed in as a raw pointer to the closure data, 
-// which is then reconstructed and called.
-extern "sysv64" fn closure_trampoline<F>(closure_raw_ptr: *mut (), task_type_value: u64) 
-where
-    F: FnOnce(),
-{
-    unsafe {
-        // Reconstruct ownership of the closure from the pointer and immediately run it.
-        // Reading it out of the raw pointer consumes it, preventing leaks.
-        let closure = core::ptr::read(closure_raw_ptr as *mut F);
-        closure();
+extern "sysv64" fn kernel_task_trampoline(func: fn()) -> ! {
+    func();
+    loop {
+        x86_64::instructions::hlt();
     }
 }
 
@@ -69,29 +60,20 @@ impl<P: Pager> TaskListInterface for TaskList<P> {
 
 #[allow(dead_code)]
 impl Task {
-    pub fn initialize_kernel_task<F>(&mut self, f: F)
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        // Get the data pointer (the environment context) from the closure
-        let data_ptr = &f as *const F as *mut ();
-        self.registers.rdi = data_ptr as u64; // Pass the closure data pointer in RDI (first argument)
-        self.registers.rsi = TaskType::KernelTask as u64; // Pass the task type in RSI (second argument)
-    
-        // Get the code pointer (closure_trampoline is a C wrapper that will call the closure) 
-        let code_ptr = closure_trampoline::<F> as *const ();
+    pub fn initialize_kernel_task(&mut self, func: fn()) {
+        //self.registers.rdi = func as usize as u64;
+
+        // just set rip to func?
+        //self.rip = kernel_task_trampoline as *const () as u64;
+        self.rip = func as *const () as u64;
         
-        // Set the instruction pointer to the trampoline function (RIP is set just for readability, 
-        // it's the write to the stack that actually sets the instruction pointer for when this task is resumed)
-        self.rip = code_ptr as u64; // Set the instruction pointer to the trampoline function
-        
-        let offset = self.kernel_stack.len() - 8; // Reserve space for the return address
-        self.kernel_stack[offset..].copy_from_slice(&self.rip.to_le_bytes());
+        //let offset = self.kernel_stack.len() - 8; // Reserve space for the return address
+        //self.kernel_stack[offset..].copy_from_slice(&self.rip.to_le_bytes());
         
         let stack_top = self.kernel_stack.as_ptr() as u64
             + self.kernel_stack.len() as u64;
         self.kernel_stack_pointer = VirtualAddress(stack_top);
-        self.registers.rsp = stack_top - 8;
+        self.registers.rsp = stack_top; // - 8;
 
         self.rflags = 0x202; // Interrupt Enable flag
         self.cr3 = X86_PAGER.get().unwrap().get_kernel_cr3();
