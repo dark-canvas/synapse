@@ -119,14 +119,36 @@ where [(); PAGE_SIZE * ADDRESSES_PER_PAGE]: {
 impl<const PAGE_SIZE: usize> PageStack<PAGE_SIZE> 
 where [(); PAGE_SIZE * ADDRESSES_PER_PAGE] : {
 
-    pub fn new<I: Iterator< Item = PhysicalAddress> > (stack_base: Address, page_count: usize, aggregator_base: Address, pages: I) -> Self
+    fn assert_page_aligned(page: PhysicalAddress) {
+        assert_eq!(
+            page.0 & (PAGE_SIZE as Address - 1),
+            0,
+            "page address {:#x} is not aligned to {} bytes",
+            page.0,
+            PAGE_SIZE
+        );
+    }
+
+    pub fn new<I: Iterator< Item = PhysicalAddress> > (
+        stack_base: Address,
+        stack_capacity: usize,
+        aggregator_base: Address,
+        aggregator_bucket_count: usize,
+        pages: I,
+    ) -> Self
     where [(); PAGE_SIZE * ADDRESSES_PER_PAGE] : {
-        let mut available_pages = Stack::<PhysicalAddress, EXPAND_UP>::new(stack_base, page_count);
+        let mut available_pages = Stack::<PhysicalAddress, EXPAND_UP>::new(stack_base, stack_capacity);
         let mut aggregate_map = PageAggregator::<{PAGE_SIZE * ADDRESSES_PER_PAGE}>::new(
                 aggregator_base,
-                (page_count + (ADDRESSES_PER_PAGE-1)) / ADDRESSES_PER_PAGE);
+                aggregator_bucket_count);
 
         for page in pages {
+            Self::assert_page_aligned(page);
+            assert!(
+                available_pages.len() < stack_capacity,
+                "initial pages exceed mapped page-stack capacity of {} entries",
+                stack_capacity
+            );
             available_pages.push(page);
             aggregate_map.mark_available(page.0);
         }
@@ -153,6 +175,7 @@ where [(); PAGE_SIZE * ADDRESSES_PER_PAGE] : {
     }
 
     pub fn mark_allocated(&mut self, page_addr: PhysicalAddress) {
+        Self::assert_page_aligned(page_addr);
         self.aggregate_map.mark_allocated(page_addr.0);
     }
 
@@ -183,8 +206,7 @@ where [(); PAGE_SIZE * ADDRESSES_PER_PAGE] : {
     fn deallocate_helper(&mut self, page_addr: PhysicalAddress, new_addr: bool) -> Option<PhysicalAddress>
     where [(); PAGE_SIZE * ADDRESSES_PER_PAGE] : {
 
-        // align the page address to the page size, just in case
-        let page_addr = PhysicalAddress(page_addr.0 & !(PAGE_SIZE as Address - 1));
+        Self::assert_page_aligned(page_addr);
 
         self.available_pages.push(page_addr);
 
@@ -259,15 +281,16 @@ mod tests {
 
     #[test]
     fn test_create_stack() {
-        let address_stack = [PhysicalAddress(0); 10];
-        let address_aggregator = [PageBucket{allocated: 0, available: 0}; 4096];
+        let mut address_stack = [PhysicalAddress(0); 10];
+        let mut address_aggregator = [PageBucket{allocated: 0, available: 0}; 4096];
 
         let addresses = vec![PhysicalAddress(0x3000), PhysicalAddress(0x4000), PhysicalAddress(0x5000)];
 
         let _ps = PageStack::<4096>::new(
-            address_stack.as_ptr() as Address,
-            10 * ADDRESSES_PER_PAGE,
-            address_aggregator.as_ptr() as Address,
+            address_stack.as_mut_ptr() as Address,
+            address_stack.len(),
+            address_aggregator.as_mut_ptr() as Address,
+            address_aggregator.len(),
             addresses.iter().copied());
 
         assert_eq!(address_stack[0], PhysicalAddress(0x3000));
@@ -278,20 +301,19 @@ mod tests {
 
     #[test]
     fn test_allocate_page() {
-        let address_stack = [PhysicalAddress(0); 10];
-        let address_aggregator = [PageBucket{allocated: 0, available: 0}; 4096];
+        let mut address_stack = [PhysicalAddress(0); 10];
+        let mut address_aggregator = [PageBucket{allocated: 0, available: 0}; 4096];
 
         let address1 = PhysicalAddress(0x1234000);
         let address2 = PhysicalAddress(0x5678000);
 
         let addresses = vec![ address1, address2 ];
 
-        let max_pages = address2.0 as usize / 4096;
-
         let mut ps = PageStack::<4096>::new(
-            address_stack.as_ptr() as Address, 
-            max_pages, 
-            address_aggregator.as_ptr() as Address,
+            address_stack.as_mut_ptr() as Address,
+            address_stack.len(),
+            address_aggregator.as_mut_ptr() as Address,
+            address_aggregator.len(),
             addresses.iter().copied());
 
         assert_eq!(ps.allocate_page(), Some(address2));
@@ -301,7 +323,7 @@ mod tests {
 
     #[test]
     fn test_deallocate_page() {
-        let address_stack = [PhysicalAddress(0); 10];
+        let mut address_stack = [PhysicalAddress(0); 10];
         let mut address_aggregator = [PageBucket{allocated: 0, available: 0}; 4096];
 
         let addresses = vec![ ];
@@ -309,12 +331,11 @@ mod tests {
         let address1 = PhysicalAddress(0x1234000);
         let address2 = PhysicalAddress(0x5678000);
 
-        let max_pages = address2.0 as usize / 4096;
-
         let mut ps = PageStack::<4096>::new(
-            address_stack.as_ptr() as Address, 
-            max_pages, 
-            address_aggregator.as_ptr() as Address,
+            address_stack.as_mut_ptr() as Address,
+            address_stack.len(),
+            address_aggregator.as_mut_ptr() as Address,
+            address_aggregator.len(),
             addresses.iter().copied());
 
         address_aggregator[address1.0 as usize / PAGE_SIZE_2MB].allocated = 5;
@@ -335,7 +356,7 @@ mod tests {
     // aggregated back to a larger page
     #[test]
     fn test_deallocation_aggregation() {
-        let address_stack = [PhysicalAddress(0); 512]; // just enough space to hold them all
+        let mut address_stack = [PhysicalAddress(0); 512]; // just enough space to hold them all
         let mut address_aggregator = [PageBucket{allocated: 0, available: 0}; 4096];
 
         // Start off with all 4kb addresses which comprise the 2mb page from 10MB to 2MB
@@ -349,12 +370,11 @@ mod tests {
         // no sense continuing if this isn't true...
         assert_eq!(addresses.len(), ADDRESSES_PER_PAGE);
 
-        let max_pages = (PAGE_SIZE_2MB * 6) / 4096;
-
         let mut ps = PageStack::<4096>::new(
-            address_stack.as_ptr() as Address, 
-            max_pages, 
-            address_aggregator.as_ptr() as Address,
+            address_stack.as_mut_ptr() as Address,
+            address_stack.len(),
+            address_aggregator.as_mut_ptr() as Address,
+            address_aggregator.len(),
             addresses.iter().copied());
 
         address_aggregator[base_address as usize / PAGE_SIZE_2MB].allocated = 0;
@@ -376,7 +396,7 @@ mod tests {
     // test that the stack has all pages removed that belong to the aggregated page
     #[test]
     fn test_deallocation_aggregation_stack_cleanup() {
-        let address_stack = [PhysicalAddress(0); 1024]; // just enough space to hold them all
+        let mut address_stack = [PhysicalAddress(0); 1024]; // just enough space to hold them all
         let mut address_aggregator = [PageBucket{allocated: 0, available: 0}; 4096];
 
         // intersperse 4kb pages belonging to two different 2mb pages
@@ -393,11 +413,11 @@ mod tests {
         // no sense continuing if this isn't true...
         assert_eq!(addresses.len(), ADDRESSES_PER_PAGE*2);
 
-        let max_pages = (PAGE_SIZE_2MB * 6) / 4096;
         let mut ps = PageStack::<4096>::new(
-            address_stack.as_ptr() as Address, 
-            max_pages, 
-            address_aggregator.as_ptr() as Address,
+            address_stack.as_mut_ptr() as Address,
+            address_stack.len(),
+            address_aggregator.as_mut_ptr() as Address,
+            address_aggregator.len(),
             addresses.iter().copied());
 
         address_aggregator[base_address_aggregate_page as usize / PAGE_SIZE_2MB].allocated = 0;
@@ -426,6 +446,86 @@ mod tests {
                 assert!(false);
             }
         }
-        assert_eq!(address_set.len(), 512);
+        let expected_addresses: HashSet<_> = (0..512)
+            .map(|i| base_address_other_page + (i * PAGE_SIZE_4KB) as Address)
+            .collect();
+        assert_eq!(address_set, expected_addresses);
+    }
+
+    #[test]
+    #[should_panic(expected = "not aligned to 4096 bytes")]
+    fn test_reject_unaligned_initial_page() {
+        let mut address_stack = [PhysicalAddress(0); 1];
+        let mut address_aggregator = [PageBucket{allocated: 0, available: 0}; 1];
+
+        let _ = PageStack::<PAGE_SIZE_4KB>::new(
+            address_stack.as_mut_ptr() as Address,
+            1,
+            address_aggregator.as_mut_ptr() as Address,
+            address_aggregator.len(),
+            [PhysicalAddress(1)].into_iter(),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "initial pages exceed mapped page-stack capacity")]
+    fn test_reject_initial_pages_beyond_storage() {
+        let mut address_stack = [PhysicalAddress(0); 1];
+        let mut address_aggregator = [PageBucket{allocated: 0, available: 0}; 1];
+
+        let _ = PageStack::<PAGE_SIZE_4KB>::new(
+            address_stack.as_mut_ptr() as Address,
+            1,
+            address_aggregator.as_mut_ptr() as Address,
+            address_aggregator.len(),
+            [PhysicalAddress(0), PhysicalAddress(PAGE_SIZE_4KB as Address)].into_iter(),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "exceeds aggregate map capacity")]
+    fn test_reject_initial_page_outside_aggregator_range() {
+        let mut address_stack = [PhysicalAddress(0); 1];
+        let mut address_aggregator = [PageBucket{allocated: 0, available: 0}; 1];
+
+        let _ = PageStack::<PAGE_SIZE_4KB>::new(
+            address_stack.as_mut_ptr() as Address,
+            ADDRESSES_PER_PAGE,
+            address_aggregator.as_mut_ptr() as Address,
+            address_aggregator.len(),
+            [PhysicalAddress(PAGE_SIZE_2MB as Address)].into_iter(),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "not aligned to 4096 bytes")]
+    fn test_reject_unaligned_deallocation() {
+        let mut address_stack = [PhysicalAddress(0); 1];
+        let mut address_aggregator = [PageBucket{allocated: 0, available: 0}; 1];
+        let mut page_stack = PageStack::<PAGE_SIZE_4KB>::new(
+            address_stack.as_mut_ptr() as Address,
+            1,
+            address_aggregator.as_mut_ptr() as Address,
+            address_aggregator.len(),
+            core::iter::empty(),
+        );
+
+        page_stack.give(PhysicalAddress(1));
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot deallocate an unallocated page")]
+    fn test_reject_deallocation_without_allocation() {
+        let mut address_stack = [PhysicalAddress(0); 1];
+        let mut address_aggregator = [PageBucket{allocated: 0, available: 0}; 1];
+        let mut page_stack = PageStack::<PAGE_SIZE_4KB>::new(
+            address_stack.as_mut_ptr() as Address,
+            1,
+            address_aggregator.as_mut_ptr() as Address,
+            address_aggregator.len(),
+            core::iter::empty(),
+        );
+
+        page_stack.deallocate_page(PhysicalAddress(PAGE_SIZE_4KB as Address));
     }
 }

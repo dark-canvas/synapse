@@ -1,12 +1,16 @@
-// TODO: this should all be private...
+//! The x86-64 specific implementation code.
+//! 
+//! Everything here is intentionally private by default.  The portable layer should 
+//! not be able to call into this layer, except for a few, very specific, exported 
+//! APIs
 mod cpu;
 mod gdt;
 mod global_data;
 mod interrupts;
-pub mod pager;
+mod pager;
 mod pit;
 mod scheduler;
-pub mod smp;
+mod smp;
 mod syscall;
 #[macro_use]
 mod util;
@@ -14,6 +18,7 @@ mod x2apic;
 
 use crate::arch::x86_64::cpu::CpuFeature;
 use crate::arch::x86_64::x2apic::timer::timer_init;
+use crate::idle::idle_task;
 use crate::pager::Pager as _;
 use crate::pager::VirtualAddress;
 use crate::scheduler::Scheduler as SchedulerInterface;
@@ -27,6 +32,9 @@ use crate::types::CpuId;
 use self::scheduler::TaskMap;
 use global_data::GlobalData;
 use crate::sync::cpu_mutex::CpuMutex;
+
+// Re-export only a few very specific things to the portable layer
+pub use smp::get_cpu_id;
 
 static X86_PAGER: Once<Pager> = Once::new();
 
@@ -103,6 +111,8 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
     // add it to the scheduler
 
     cpu_state.state = State::Initialized;
+
+    cpu_state.scheduler.new_kernel_task(idle_task).unwrap();
 
     if is_bsp {
         cpu_state.wait_for_others();

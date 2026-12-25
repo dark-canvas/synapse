@@ -6,9 +6,16 @@ pub trait InterruptMetaData {
     const NAME: &'static str;
 }
 
+pub fn breakpoint() {
+    loop {
+        x86_64::instructions::hlt();
+    }
+}
+
 pub extern "x86-interrupt" fn default_handler_x86<T: InterruptMetaData>(
     stack_frame: InterruptStackFrame)
 {
+    breakpoint();
     let sys = get_register_snapshot!();
     
     println!("EXCEPTION #{} - {}:\n{:#?}", T::INTERRUPT_NUMBER, T::NAME, stack_frame);
@@ -19,6 +26,7 @@ pub extern "x86-interrupt" fn default_handler_x86<T: InterruptMetaData>(
 pub extern "x86-interrupt" fn diverging_handler_x86<T: InterruptMetaData>(
     stack_frame: InterruptStackFrame) -> !
 {
+    breakpoint();
     let sys = get_register_snapshot!();
     println!("EXCEPTION #{} - {}:\n{:#?}", T::INTERRUPT_NUMBER, T::NAME, stack_frame);
     sys.dump_registers();
@@ -32,6 +40,7 @@ pub extern "x86-interrupt" fn diverging_handler_x86<T: InterruptMetaData>(
 pub extern "x86-interrupt" fn default_handler_with_error_code_x86<T: InterruptMetaData>(
     stack_frame: InterruptStackFrame, error_code: u64)
 {
+    breakpoint();
     let sys = get_register_snapshot!();
     println!("EXCEPTION #{} - {}:\n{:#?}", T::INTERRUPT_NUMBER, T::NAME, stack_frame);
     println!("Error Code: {:?}", error_code);
@@ -42,6 +51,7 @@ pub extern "x86-interrupt" fn default_handler_with_error_code_x86<T: InterruptMe
 pub extern "x86-interrupt" fn diverging_handler_with_error_code_x86<T: InterruptMetaData>(
     stack_frame: InterruptStackFrame, error_code: u64) -> !
 {
+    breakpoint();
     let sys = get_register_snapshot!();
     println!("EXCEPTION #{} - {}:\n{:#?}", T::INTERRUPT_NUMBER, T::NAME, stack_frame);
     println!("Error Code: {:?}", error_code);
@@ -57,6 +67,7 @@ pub extern "x86-interrupt" fn page_fault_handler<T: InterruptMetaData>(
     stack_frame: InterruptStackFrame, 
     error_code: PageFaultErrorCode)
 {
+    breakpoint();
     let sys = get_register_snapshot!();
 
     println!("EXCEPTION #{} - {}:\n{:#?}", T::INTERRUPT_NUMBER, T::NAME, stack_frame);
