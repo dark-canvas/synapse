@@ -361,6 +361,167 @@ impl Pager {
         self.kernel_cr3
     }
 
+    // Update the memory containing the kernel:
+    //   .text section  -> read-only
+    //   .data and .bss -> no-execute
+    pub fn secure_kernel_memory(&self) -> Result<(), &'static str> {
+        unsafe extern "C" {
+            static __kernel_text_start: u8;
+            static __kernel_text_end: u8;
+            static __kernel_data_start: u8;
+            static __kernel_data_end: u8;
+            static __kernel_bss_start: u8;
+            static __kernel_bss_end: u8;
+        }
+
+        let sections = unsafe {
+            [
+                (
+                    core::ptr::addr_of!(__kernel_text_start) as u64,
+                    core::ptr::addr_of!(__kernel_text_end) as u64,
+                    false,
+                ),
+                (
+                    core::ptr::addr_of!(__kernel_data_start) as u64,
+                    core::ptr::addr_of!(__kernel_data_end) as u64,
+                    true,
+                ),
+                (
+                    core::ptr::addr_of!(__kernel_bss_start) as u64,
+                    core::ptr::addr_of!(__kernel_bss_end) as u64,
+                    true,
+                ),
+            ]
+        };
+        let address_space = self.kernel_address_space();
+
+        for (start, end, no_execute) in sections {
+            let mut address = start;
+            while address < end {
+                let changed = self.update_kernel_page_permissions(
+                    &address_space,
+                    address,
+                    no_execute,
+                )?;
+                if changed {
+                    invalidate_page_smp(VirtualAddress(address));
+                }
+                address += PAGE_SIZE_4KB as u64;
+            }
+        }
+
+        Ok(())
+    }
+
+    // Update the page tables which contain the kernel to be appropriate for 
+    // which binary section they contain (used by secure_kernel_memory() to set 
+    // the kernel's .text to read-only, and .bss and .data to no-execute).
+    // Note that huge pages are converted to 4kb pages because the sections in the 
+    // kernel elf are 4kb aligned and so the permission sets also need to be at 
+    // 4kb granularity.
+    // TODO: make this generic, allowing for various different modifications to be 
+    //       made to the page.
+    fn update_kernel_page_permissions(
+        &self,
+        addr_space: &X86AddressSpace,
+        virtual_addr: u64,
+        no_execute: bool,
+    ) -> Result<bool, &'static str> {
+        let pl4_index = ((virtual_addr >> 39) & 0o777) as usize;
+        let pl3_index = ((virtual_addr >> 30) & 0o777) as usize;
+        let pl2_index = ((virtual_addr >> 21) & 0o777) as usize;
+        let pl1_index = ((virtual_addr >> 12) & 0o777) as usize;
+
+        let pl4_entry = &mut addr_space.get_pl4_table()[pl4_index];
+        if !pl4_entry.flags().contains(PageTableFlags::PRESENT) {
+            return Err("Kernel text/data section is not mapped");
+        }
+        Self::allow_execution(pl4_entry, no_execute);
+
+        let pl3_table = entry_to_table(pl4_entry);
+        let pl3_entry = &mut pl3_table[pl3_index];
+        if !pl3_entry.flags().contains(PageTableFlags::PRESENT) {
+            return Err("Kernel text/data section is not mapped");
+        }
+        if pl3_entry.flags().contains(PageTableFlags::HUGE_PAGE) {
+            self.split_1gb_page(pl3_entry)?;
+        }
+        Self::allow_execution(pl3_entry, no_execute);
+
+        let pl2_table = entry_to_table(pl3_entry);
+        let pl2_entry = &mut pl2_table[pl2_index];
+        if !pl2_entry.flags().contains(PageTableFlags::PRESENT) {
+            return Err("Kernel text/data section is not mapped");
+        }
+        if pl2_entry.flags().contains(PageTableFlags::HUGE_PAGE) {
+            self.split_2mb_page(pl2_entry)?;
+        }
+        Self::allow_execution(pl2_entry, no_execute);
+
+        let pl1_table = entry_to_table(pl2_entry);
+        let page_entry = &mut pl1_table[pl1_index];
+        if !page_entry.flags().contains(PageTableFlags::PRESENT) {
+            return Err("Kernel text/data section is not mapped");
+        }
+
+        let mut flags = page_entry.flags();
+        if no_execute {
+            flags.insert(PageTableFlags::NO_EXECUTE);
+        } else {
+            flags.remove(PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE);
+        }
+        if flags == page_entry.flags() {
+            return Ok(false);
+        }
+        page_entry.set_flags(flags);
+        Ok(true)
+    }
+
+    fn allow_execution(entry: &mut PageTableEntry, no_execute: bool) {
+        if !no_execute {
+            let mut flags = entry.flags();
+            flags.remove(PageTableFlags::NO_EXECUTE);
+            entry.set_flags(flags);
+        }
+    }
+
+    fn split_1gb_page(&self, entry: &mut PageTableEntry) -> Result<(), &'static str> {
+        let physical_base = entry.addr().as_u64() & !((1 << 30) - 1);
+        let mut flags = entry.flags();
+        flags.remove(PageTableFlags::HUGE_PAGE);
+        let table_frame = self.allocate_page_table().ok_or("Couldn't allocate page table")?;
+        let table = unsafe {
+            &mut *(physical_mirror(table_frame.start_address().as_u64()) as *mut PageTable)
+        };
+
+        for (index, page_entry) in table.iter_mut().enumerate() {
+            let address = physical_base + (index as u64) * PAGE_SIZE_2MB as u64;
+            page_entry.set_addr(
+                PhysAddr::new(address),
+                flags | PageTableFlags::HUGE_PAGE,
+            );
+        }
+        entry.set_addr(table_frame.start_address(), flags);
+        Ok(())
+    }
+
+    fn split_2mb_page(&self, entry: &mut PageTableEntry) -> Result<(), &'static str> {
+        let physical_base = entry.addr().as_u64() & !((1 << 21) - 1);
+        let mut flags = entry.flags();
+        flags.remove(PageTableFlags::HUGE_PAGE);
+        let table_frame = self.allocate_page_table().ok_or("Couldn't allocate page table")?;
+        let table = unsafe {
+            &mut *(physical_mirror(table_frame.start_address().as_u64()) as *mut PageTable)
+        };
+
+        for (index, page_entry) in table.iter_mut().enumerate() {
+            let address = physical_base + (index as u64) * PAGE_SIZE_4KB as u64;
+            page_entry.set_addr(PhysAddr::new(address), flags);
+        }
+        entry.set_addr(table_frame.start_address(), flags);
+        Ok(())
+    }
+
     // or create_user_cr3
     fn create_address_space_cr3(&self) -> Result<u64, ErrCode> {
         let pl4_table_phys = self.allocate_4kb_page().ok_or(ErrCode::OutOfMemory)?;

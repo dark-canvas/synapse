@@ -68,6 +68,15 @@ pub fn enable(feature: CpuFeature) {
     }
 }
 
+pub fn enable_write_protect() {
+    unsafe {
+        let mut cr0: u64;
+        asm!("mov {}, cr0", out(reg) cr0, options(nomem, nostack, preserves_flags));
+        cr0 |= 1 << 16;
+        asm!("mov cr0, {}", in(reg) cr0, options(nomem, nostack, preserves_flags));
+    }
+}
+
 fn enable_no_execute() {
     let mut efer = x86_64::registers::model_specific::Msr::new(IA32_EFER);
     unsafe {
