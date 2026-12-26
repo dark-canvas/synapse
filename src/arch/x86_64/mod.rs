@@ -63,6 +63,7 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
             cpu::enable(feature);
         }
     }
+    cpu::enable_write_protect();
 
     // pager needs to be one of the first things created as nearly anything which requires any 
     // of the following will require it:
@@ -122,6 +123,9 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
         X86_PAGER.get().unwrap().free_virtual(
             &X86_PAGER.get().unwrap().kernel_address_space(),
             1, VirtualAddress(cpu_config.trampoline_address)).unwrap();
+
+        X86_PAGER.get().unwrap().secure_kernel_memory()
+            .expect("Unable to secure kernel memory permissions");
 
         syscall::create_syscall_test_task();
 
