@@ -19,7 +19,12 @@ struct RedBlackNode<K: Ord + Copy + 'static, V: Copy + 'static> {
     right: Option<&'static mut RedBlackNode<K, V>>,
 }
 
-pub struct RedBlackTree<P, K: Ord + Copy + 'static, V: Copy + 'static> {
+pub struct RedBlackTree<
+    P,
+    K: Ord + Copy + 'static,
+    V: Copy + 'static,
+    const ALLOW_DUPLICATE_KEYS: bool = false,
+> {
     root: Option<&'static mut RedBlackNode<K, V>>,
     allocator: NodeAllocator<P, RedBlackNode<K, V>>,
 }
@@ -62,7 +67,13 @@ impl<K: Ord + Copy, V: Copy> RedBlackNode<K, V> {
 }
 
 
-impl<P: Pager, K: Ord + Copy + 'static, V: Copy + 'static> RedBlackTree<P, K, V> {
+impl<
+        P: Pager,
+        K: Ord + Copy + 'static,
+        V: Copy + 'static,
+        const ALLOW_DUPLICATE_KEYS: bool,
+    > RedBlackTree<P, K, V, ALLOW_DUPLICATE_KEYS>
+{
     pub fn new(pager: P) -> Self {
         let phys_page = pager.allocate_physical().unwrap();
         let mut tree = Self {
@@ -99,6 +110,9 @@ impl<P: Pager, K: Ord + Copy + 'static, V: Copy + 'static> RedBlackTree<P, K, V>
         match key.cmp(&h.key) {
             Ordering::Less => h.left = Some(self.insert_at(h.left.take(), key, value)),
             Ordering::Greater => h.right = Some(self.insert_at(h.right.take(), key, value)),
+            Ordering::Equal if ALLOW_DUPLICATE_KEYS => {
+                h.right = Some(self.insert_at(h.right.take(), key, value));
+            }
             Ordering::Equal => h.value = value,
         }
 
