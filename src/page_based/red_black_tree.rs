@@ -162,6 +162,107 @@ impl<K: Ord + Copy, V: Copy> RedBlackNode<K, V> {
         }
         h
     }
+
+    fn move_red_left(mut h: &'static mut RedBlackNode<K, V>) -> &'static mut RedBlackNode<K, V> {
+        Self::flip_colours(h);
+        if h.right.as_deref().is_some_and(|right| Self::is_red(right.left.as_deref())) {
+            let right = h.right.take().expect("move_red_left requires right child");
+            h.right = Some(Self::rotate_right(right));
+            h = Self::rotate_left(h);
+            Self::flip_colours(h);
+        }
+        h
+    }
+
+    fn move_red_right(mut h: &'static mut RedBlackNode<K, V>) -> &'static mut RedBlackNode<K, V> {
+        Self::flip_colours(h);
+        if h.left.as_deref().is_some_and(|left| Self::is_red(left.left.as_deref())) {
+            h = Self::rotate_right(h);
+            Self::flip_colours(h);
+        }
+        h
+    }
+
+    fn delete_min_at(
+        mut h: &'static mut RedBlackNode<K, V>,
+    ) -> (
+        Option<&'static mut RedBlackNode<K, V>>,
+        &'static mut RedBlackNode<K, V>,
+    ) {
+        if h.left.is_none() {
+            return (h.right.take(), h);
+        }
+
+        if !Self::is_red(h.left.as_deref())
+            && !h.left.as_deref().is_some_and(|left| Self::is_red(left.left.as_deref()))
+        {
+            h = Self::move_red_left(h);
+        }
+
+        let left = h.left.take().expect("delete_min_at requires left child");
+        let (new_left, removed) = Self::delete_min_at(left);
+        h.left = new_left;
+        (Some(Self::balance(h, BalanceMode::Delete)), removed)
+    }
+
+    fn delete_at(
+        mut h: &'static mut RedBlackNode<K, V>,
+        key: K,
+    ) -> (
+        Option<&'static mut RedBlackNode<K, V>>,
+        Option<(V, &'static mut RedBlackNode<K, V>)>,
+    ) {
+        let removed;
+        if key < h.key {
+            if h.left.is_none() {
+                return (Some(h), None);
+            }
+            if !Self::is_red(h.left.as_deref())
+                && !h.left.as_deref().is_some_and(|left| Self::is_red(left.left.as_deref()))
+            {
+                h = Self::move_red_left(h);
+            }
+
+            let left = h.left.take().expect("delete_at requires left child");
+            let (new_left, found) = Self::delete_at(left, key);
+            h.left = new_left;
+            removed = found;
+        } else {
+            if Self::is_red(h.left.as_deref()) {
+                h = Self::rotate_right(h);
+            }
+
+            if key == h.key && h.right.is_none() {
+                return (h.left.take(), Some((h.value, h)));
+            }
+
+            if h.right.is_none() {
+                return (Some(Self::balance(h, BalanceMode::Delete)), None);
+            }
+            if !Self::is_red(h.right.as_deref())
+                && !h.right.as_deref().is_some_and(|right| Self::is_red(right.left.as_deref()))
+            {
+                h = Self::move_red_right(h);
+            }
+
+            if key == h.key {
+                let removed_value = h.value;
+                let right = h.right.take().expect("delete_at requires right child");
+                let (new_right, successor) = Self::delete_min_at(right);
+                h.key = successor.key;
+                h.value = successor.value;
+                h.right = new_right;
+                removed = Some((removed_value, successor));
+            } else {
+                let right = h.right.take().expect("delete_at requires right child");
+                let (new_right, found) = Self::delete_at(right, key);
+                h.right = new_right;
+                removed = found;
+            }
+        }
+
+        (Some(Self::balance(h, BalanceMode::Delete)), removed)
+    }
 }
 
 
@@ -232,48 +333,34 @@ impl<
     pub fn iter(&self) -> Iter<'_, K, V> {
         Iter::new(self.root.as_deref())
     }
+
+    pub fn remove(&mut self, key: &K) -> Result<Option<V>, ErrCode> {
+        let Some(mut root) = self.root.take() else {
+            return Ok(None);
+        };
+        if !RedBlackNode::is_red(root.left.as_deref())
+            && !RedBlackNode::is_red(root.right.as_deref())
+        {
+            root.colour = Colour::Red;
+        }
+
+        let (mut new_root, removed) = RedBlackNode::delete_at(root, *key);
+        if let Some(root) = new_root.as_deref_mut() {
+            root.colour = Colour::Black;
+        }
+        self.root = new_root;
+
+        let Some((value, removed_node)) = removed else {
+            return Ok(None);
+        };
+        self.allocator.free(removed_node)?;
+        Ok(Some(value))
+    }
 }
 
 impl<P: Pager, K: Ord + Copy + 'static, V: Copy + 'static>
     RedBlackTree<P, K, V, true>
 {
-    fn move_red_left(mut h: &'static mut RedBlackNode<K, V>) -> &'static mut RedBlackNode<K, V> {
-        RedBlackNode::flip_colours(h);
-        if h.right.as_deref().is_some_and(|right| {
-            RedBlackNode::is_red(right.left.as_deref())
-        }) {
-            let right = h.right.take().expect("move_red_left requires right child");
-            h.right = Some(RedBlackNode::rotate_right(right));
-            h = RedBlackNode::rotate_left(h);
-            RedBlackNode::flip_colours(h);
-        }
-        h
-    }
-
-    fn delete_min_at(
-        mut h: &'static mut RedBlackNode<K, V>,
-    ) -> (
-        Option<&'static mut RedBlackNode<K, V>>,
-        &'static mut RedBlackNode<K, V>,
-    ) {
-        if h.left.is_none() {
-            return (h.right.take(), h);
-        }
-
-        if !RedBlackNode::is_red(h.left.as_deref())
-            && !h.left.as_deref().is_some_and(|left| {
-                RedBlackNode::is_red(left.left.as_deref())
-            })
-        {
-            h = Self::move_red_left(h);
-        }
-
-        let left = h.left.take().expect("delete_min_at requires left child");
-        let (new_left, removed) = Self::delete_min_at(left);
-        h.left = new_left;
-        (Some(RedBlackNode::balance(h, BalanceMode::Delete)), removed)
-    }
-
     pub fn pop_front(&mut self) -> Result<(K, V), ErrCode> {
         let Some(mut root) = self.root.take() else {
             return Err(ErrCode::OutOfBounds);
@@ -285,7 +372,7 @@ impl<P: Pager, K: Ord + Copy + 'static, V: Copy + 'static>
             root.colour = Colour::Red;
         }
 
-        let (mut new_root, removed) = Self::delete_min_at(root);
+        let (mut new_root, removed) = RedBlackNode::delete_min_at(root);
         if let Some(root) = new_root.as_deref_mut() {
             root.colour = Colour::Black;
         }
