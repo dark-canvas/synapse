@@ -36,6 +36,67 @@ pub struct RedBlackTree<
     allocator: NodeAllocator<P, RedBlackNode<K, V>>,
 }
 
+// A red-black tree's height is bounded by twice log2(nodes + 1), and the address space bounds nodes.
+const ITER_STACK_CAPACITY: usize = 2 * usize::BITS as usize + 2;
+
+pub struct Iter<'a, K: Ord + Copy + 'static, V: Copy + 'static> {
+    stack: [Option<&'a RedBlackNode<K, V>>; ITER_STACK_CAPACITY],
+    stack_len: usize,
+}
+
+impl<'a, K: Ord + Copy + 'static, V: Copy + 'static> Iter<'a, K, V> {
+    fn new(root: Option<&'a RedBlackNode<K, V>>) -> Self {
+        let mut iter = Self {
+            stack: [None; ITER_STACK_CAPACITY],
+            stack_len: 0,
+        };
+        iter.push_left_spine(root);
+        iter
+    }
+
+    fn push_left_spine(&mut self, mut node: Option<&'a RedBlackNode<K, V>>) {
+        while let Some(current) = node {
+            assert!(
+                self.stack_len < ITER_STACK_CAPACITY,
+                "red-black tree exceeds iterator stack capacity"
+            );
+            self.stack[self.stack_len] = Some(current);
+            self.stack_len += 1;
+            node = current.left.as_deref();
+        }
+    }
+}
+
+impl<'a, K: Ord + Copy + 'static, V: Copy + 'static> Iterator for Iter<'a, K, V> {
+    type Item = (&'a K, &'a V);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.stack_len == 0 {
+            return None;
+        }
+
+        self.stack_len -= 1;
+        let node = self.stack[self.stack_len]
+            .take()
+            .expect("iterator stack slot must contain a node");
+        self.push_left_spine(node.right.as_deref());
+        Some((&node.key, &node.value))
+    }
+}
+
+impl<K: Ord + Copy + 'static, V: Copy + 'static> core::iter::FusedIterator for Iter<'_, K, V> {}
+
+impl<'a, P, K: Ord + Copy + 'static, V: Copy + 'static, const ALLOW_DUPLICATE_KEYS: bool>
+    IntoIterator for &'a RedBlackTree<P, K, V, ALLOW_DUPLICATE_KEYS>
+{
+    type Item = (&'a K, &'a V);
+    type IntoIter = Iter<'a, K, V>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Iter::new(self.root.as_deref())
+    }
+}
+
 impl<K: Ord + Copy, V: Copy> RedBlackNode<K, V> {
 
     fn is_red(node: Option<&RedBlackNode<K, V>>) -> bool {
@@ -166,6 +227,10 @@ impl<
             }
         }
         None
+    }
+
+    pub fn iter(&self) -> Iter<'_, K, V> {
+        Iter::new(self.root.as_deref())
     }
 }
 

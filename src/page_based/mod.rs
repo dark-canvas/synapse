@@ -18,5 +18,5 @@ mod sorted_list;
 
 pub use allocator::new_at;
 pub use queue::Queue;
-pub use red_black_tree::RedBlackTree;
+pub use red_black_tree::{Iter, RedBlackTree};
 pub use sorted_list::SortedList;

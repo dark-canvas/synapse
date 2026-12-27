@@ -26,6 +26,17 @@ mod tests {
             list.insert(key, value);
         }
 
+        let expected_keys = [0, 1, 1, 2, 3, 5, 5];
+        let mut index = 0;
+        let mut value_sum = 0;
+        for (key, value) in &list {
+            assert_eq!(*key, expected_keys[index]);
+            value_sum += *value;
+            index += 1;
+        }
+        assert_eq!(index, expected_keys.len());
+        assert_eq!(value_sum, 172);
+
         assert_eq!(list.pop_front(), Ok((0, 0)));
         assert_eq!(list.pop_front().unwrap().0, 1);
         assert_eq!(list.pop_front().unwrap().0, 1);
