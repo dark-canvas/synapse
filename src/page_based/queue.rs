@@ -2,7 +2,7 @@ use crate::page_based::node_allocator::NodeAllocator;
 use crate::errors::ErrCode;
 use crate::pager::Pager;
 
-pub struct Queue<P, T: Copy> {
+pub struct Queue<P, T: Copy + 'static> {
     head: Option<*mut LinkNode<T>>,
     tail: Option<*mut LinkNode<T>>,
     allocator: NodeAllocator<P, LinkNode<T>>,
@@ -13,7 +13,7 @@ struct LinkNode<T: Copy> {
     next: *mut LinkNode<T>,  // Option consumes an extra word
 }
 
-impl<P, T: Copy> Queue<P, T>
+impl<P, T: Copy + 'static> Queue<P, T>
 where
     P: Pager,
 {

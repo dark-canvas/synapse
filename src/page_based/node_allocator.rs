@@ -24,6 +24,7 @@ struct FreeNode {
 impl<P, T> NodeAllocator<P, T>
 where
     P: Pager,
+    T: 'static,
 {
     pub fn new(pager: P) -> Self {
         assert!(core::mem::size_of::<T>() >= core::mem::size_of::<FreeNode>(), "NodeAllocator<T> requires T to be at least as large as FreeNode");
@@ -73,7 +74,7 @@ where
         Ok(())
     }
 
-    pub fn allocate(&mut self) -> Result<&mut T, ErrCode> {
+    pub fn allocate(&mut self) -> Result<&'static mut T, ErrCode> {
         if self.free.0 == 0 {
             // allocate a new node
             let phys = self.pager.allocate_physical()?;

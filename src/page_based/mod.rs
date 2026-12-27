@@ -13,6 +13,8 @@
 mod allocator;
 mod node_allocator;
 mod queue;
+mod red_black_tree;
 
-pub use queue::Queue;
 pub use allocator::new_at;
+pub use queue::Queue;
+pub use red_black_tree::RedBlackTree;
