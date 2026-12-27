@@ -11,6 +11,10 @@ impl TaskHandle {
         Self(((generation as u64) << 32) | (index as u64) + 1)
     }
 
+    pub fn from_id(id: u64) -> Self {
+        Self(id)
+    }
+
     // 0 is not a valid index
     pub fn get_index(&self) -> usize {
         (self.0 as usize & Self::MAX) - 1

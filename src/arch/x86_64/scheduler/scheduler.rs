@@ -11,9 +11,6 @@ use crate::arch::x86_64::gdt::RING_0_CODE_SELECTOR;
 use crate::arch::x86_64::gdt::RING_0_DATA_SELECTOR;
 use crate::arch::x86_64::interrupts::DisableGuard;
 use crate::arch::x86_64::scheduler::TaskHandle;
-use crate::arch::x86_64::scheduler::context_switch::ContextSwitchSource;
-use crate::arch::x86_64::scheduler::context_switch::context_switch_handler;
-use crate::arch::x86_64::scheduler::context_switch::scheduler_restore_task;
 use crate::arch::x86_64::smp::per_cpu_data;
 use crate::arch::x86_64::util::registers::set_cr3;
 use crate::arch::x86_64::pager::Pager;
@@ -24,11 +21,16 @@ use crate::scheduler::Scheduler as SchedulerInterface;
 use crate::scheduler::Task as TaskInterface;
 use crate::scheduler::TaskMap as _;
 
+/* 
 #[unsafe(naked)]
 pub extern "sysv64" fn yield_task_asm()
 {
-    context_switch_handler!(ContextSwitchSource::SyscallYield);
+    context_switch_handler!(
+        ContextSwitchSource::Syscall,
+        scheduler_get_next_task
+    );
 }
+    */
 
 // TODO: implement a yield_task() function that can be called from ring0
 // It would probably be another ContextSwitchSource (KernelYield) and 

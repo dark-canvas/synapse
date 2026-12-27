@@ -68,6 +68,7 @@ pub fn enable(feature: CpuFeature) {
     }
 }
 
+// There's no CPUID bit for this; write protect has existed since the 486
 pub fn enable_write_protect() {
     unsafe {
         let mut cr0: u64;

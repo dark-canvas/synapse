@@ -119,10 +119,8 @@ pub fn get_cpu_id() -> Result<CpuId, ErrCode> {
     } as CpuId )
 }
 
-/*
-pub fn get_current_task_id() -> TaskId {
-    (unsafe {
+pub fn get_current_task() -> TaskHandle {
+    TaskHandle::from_id(unsafe {
         get_cpu_state_at_offset::<u64, { core::mem::offset_of!(CpuState, current_tid) }>()
-    }) as TaskId
+    })
 }
-*/

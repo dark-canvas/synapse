@@ -1,7 +1,7 @@
 use core::time::Duration;
 use x86_64::structures::idt::InterruptStackFrame;
 use super::context_switch::{
-    context_switch_handler, scheduler_restore_task, ContextSwitchSource,
+    context_switch_handler, ContextSwitchSource,
 };
 use crate::arch::x86_64::scheduler::{TASK_MAP_BASE_ADDRESS, Task};
 use crate::arch::x86_64::x2apic;
@@ -21,7 +21,10 @@ pub extern "x86-interrupt" fn timer_interrupt_handler(stack_frame: InterruptStac
      * If the timer interrupt is called from ring 0, RSP and SS are not included.
      * Inspecting the RPL of CS can determine whether RSP and SS are there.
      */
-    context_switch_handler!(ContextSwitchSource::TimerInterrupt);
+    context_switch_handler!(
+        ContextSwitchSource::TimerInterrupt,
+        timer_interrupt_handler_rust
+    );
 }
 
 #[unsafe(no_mangle)]

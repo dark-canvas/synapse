@@ -6,7 +6,7 @@ use super::Task;
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub enum ContextSwitchSource {
     TimerInterrupt = 0,
-    SyscallYield = 1,
+    Syscall = 1,
 }
 
 /// There's more than one way to cause a context switch in the scheduler.  Currently, the two ways are:
@@ -18,8 +18,9 @@ pub enum ContextSwitchSource {
 /// The context switch code is written in assembly, and I'd rather not maintain multiple assembly implementations 
 /// that, effectively, do the same thing (the only real difference is how the context switch was triggered).
 /// 
-/// This macro is designed to be used in the context of a naked function, and will generate the assembly code 
-/// for the context switch.  The macro takes a single argument, which is the source of the context switch.
+/// This macro is designed to be used in the context of a naked function, and will generate the assembly code
+/// for the context switch. The macro takes the source of the context switch and the Rust function to call
+/// after saving the current task.
 /// 
 /// The main difference between each way the context switch is triggered is how the stack in constructed.
 /// 
@@ -38,11 +39,15 @@ pub enum ContextSwitchSource {
 /// values in the same order as they appear in the interrupt stack, which makes it easier to conditionally 
 /// omit portions of the following assembly that don't apply for the syscall stack.
 macro_rules! context_switch_handler {
-    ($cs_source:expr) => {{
+    ($cs_source:expr, $handler:path) => {{
         // Enforce type safety at compile time
-        const SOURCE: ContextSwitchSource = $cs_source;
+        const SOURCE: $crate::arch::x86_64::scheduler::ContextSwitchSource = $cs_source;
 
         core::arch::naked_asm!(
+        // we wont actually return to the syscall handler; consume the return address
+        ".if {syscall}",
+        "    addq $8, %rsp",
+        ".endif",
         "    push %rdi",            // is now (%rsp), 8(%rsp) is rip
         
         // the syscall handler already handled swapgs for us, so only do this 
@@ -97,7 +102,7 @@ macro_rules! context_switch_handler {
         ".if {timer_interrupt}",
         "    pop %rbx",  // cs
         "    movw %bx, {task_cs_offset}(%rdi)",
-        ".elseif {syscall_yield}",
+        ".elseif {syscall}",
         "    movw ${ring3_cs}, {task_cs_offset}(%rdi)",
         ".endif",
         "    pop %rax",  // rflags
@@ -108,49 +113,46 @@ macro_rules! context_switch_handler {
         "    movq %rax, {task_rsp_offset}(%rdi)",
         "    pop %rax",  // ss
         "    movw %ax, {task_ss_offset}(%rdi)",
-        ".elseif {syscall_yield}",
+        ".elseif {syscall}",
         "    movw ${ring3_ss}, {task_ss_offset}(%rdi)",
         "    movq %gs:{user_rsp_offset}, %rax",
         "    movq %rax, {task_rsp_offset}(%rdi)",
         ".endif",
 
-        ".if {timer_interrupt}",
-        "    callq timer_interrupt_handler_rust",
-        ".elseif {syscall_yield}",
-        "    callq scheduler_get_next_task",
-        ".endif",
+        "    callq {handler}",
 
         "    jmp {scheduler_restore_task}",
 
-            timer_interrupt = const matches!(SOURCE, ContextSwitchSource::TimerInterrupt) as u8,
-            syscall_yield = const matches!(SOURCE, ContextSwitchSource::SyscallYield) as u8,
-            current_task_offset = const core::mem::offset_of!(CpuState, current_tid),
-            task_size = const core::mem::size_of::<Task>(),
-            task_map_base = const TASK_MAP_BASE_ADDRESS.0,
-            task_rax_offset = const core::mem::offset_of!(Task, registers.rax),
-            task_rbx_offset = const core::mem::offset_of!(Task, registers.rbx),
-            task_rcx_offset = const core::mem::offset_of!(Task, registers.rcx),
-            task_rdx_offset = const core::mem::offset_of!(Task, registers.rdx),
-            task_rsi_offset = const core::mem::offset_of!(Task, registers.rsi),
-            task_rdi_offset = const core::mem::offset_of!(Task, registers.rdi),
-            task_rbp_offset = const core::mem::offset_of!(Task, registers.rbp),
-            task_rsp_offset = const core::mem::offset_of!(Task, registers.rsp),
-            task_r8_offset  = const core::mem::offset_of!(Task, registers.r8),
-            task_r9_offset  = const core::mem::offset_of!(Task, registers.r9),
-            task_r10_offset = const core::mem::offset_of!(Task, registers.r10),
-            task_r11_offset = const core::mem::offset_of!(Task, registers.r11),
-            task_r12_offset = const core::mem::offset_of!(Task, registers.r12),
-            task_r13_offset = const core::mem::offset_of!(Task, registers.r13),
-            task_r14_offset = const core::mem::offset_of!(Task, registers.r14),
-            task_r15_offset = const core::mem::offset_of!(Task, registers.r15),
-            task_rip_offset = const core::mem::offset_of!(Task, rip),
-            task_rflags_offset = const core::mem::offset_of!(Task, rflags),
-            task_cs_offset = const core::mem::offset_of!(Task, cs),
-            task_ss_offset = const core::mem::offset_of!(Task, ss),
+            timer_interrupt = const matches!(SOURCE, $crate::arch::x86_64::scheduler::ContextSwitchSource::TimerInterrupt) as u8,
+            syscall = const matches!(SOURCE, $crate::arch::x86_64::scheduler::ContextSwitchSource::Syscall) as u8,
+            current_task_offset = const core::mem::offset_of!($crate::arch::x86_64::smp::CpuState, current_tid),
+            task_size = const core::mem::size_of::<$crate::arch::x86_64::scheduler::Task>(),
+            task_map_base = const $crate::arch::x86_64::scheduler::TASK_MAP_BASE_ADDRESS.0,
+            task_rax_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.rax),
+            task_rbx_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.rbx),
+            task_rcx_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.rcx),
+            task_rdx_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.rdx),
+            task_rsi_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.rsi),
+            task_rdi_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.rdi),
+            task_rbp_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.rbp),
+            task_rsp_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.rsp),
+            task_r8_offset  = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.r8),
+            task_r9_offset  = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.r9),
+            task_r10_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.r10),
+            task_r11_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.r11),
+            task_r12_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.r12),
+            task_r13_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.r13),
+            task_r14_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.r14),
+            task_r15_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, registers.r15),
+            task_rip_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, rip),
+            task_rflags_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, rflags),
+            task_cs_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, cs),
+            task_ss_offset = const core::mem::offset_of!($crate::arch::x86_64::scheduler::Task, ss),
             ring3_cs = const crate::arch::x86_64::gdt::RING_3_CODE_SELECTOR,
             ring3_ss = const crate::arch::x86_64::gdt::RING_3_DATA_SELECTOR,
-            user_rsp_offset = const core::mem::offset_of!(CpuState, current_user_stack_pointer),
-            scheduler_restore_task = sym scheduler_restore_task,
+            user_rsp_offset = const core::mem::offset_of!($crate::arch::x86_64::smp::CpuState, current_user_stack_pointer),
+            handler = sym $handler,
+            scheduler_restore_task = sym $crate::arch::x86_64::scheduler::scheduler_restore_task,
             options(att_syntax)
         )
     }};

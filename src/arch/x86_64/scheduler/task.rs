@@ -5,6 +5,7 @@ use x86_64::registers::segmentation::SS;
 use x86_64::registers::segmentation::Segment;
 
 use super::TaskMap;
+use crate::CpuId;
 use crate::arch::x86_64::gdt::RING_3_CODE_SELECTOR;
 use crate::arch::x86_64::gdt::RING_3_DATA_SELECTOR;
 use crate::arch::x86_64::global_data::GlobalData;
@@ -39,6 +40,7 @@ pub struct Task {
     pub kernel_stack_pointer: VirtualAddress, // points into kernel_stack
     pub cs: u16,
     pub ss: u16,
+    pub cpu: CpuId,                      // The last CPU the task ran on
     pub id: TaskHandle,
     pub kernel_stack: [u8; 16*1024],     // each task needs its own kernel stack
     pub io_bitmap: Option<&'static [u8; 8193]>,
