@@ -1,3 +1,4 @@
+use crate::errors::ErrCode;
 use crate::pager::Pager;
 
 use super::node_allocator::NodeAllocator;
@@ -8,6 +9,12 @@ use core::cmp::Ordering;
 enum Colour {
     Red,
     Black
+}
+
+#[derive(Clone, Copy)]
+enum BalanceMode {
+    Insert,
+    Delete,
 }
 
 struct RedBlackNode<K: Ord + Copy + 'static, V: Copy + 'static> {
@@ -31,12 +38,10 @@ pub struct RedBlackTree<
 
 impl<K: Ord + Copy, V: Copy> RedBlackNode<K, V> {
 
-    fn is_red( val: &Option<&'static mut RedBlackNode<K, V> > ) -> bool {
-        if let Some(node) = val {
-            return node.colour == Colour::Red;
-        }
-        false
+    fn is_red(node: Option<&RedBlackNode<K, V>>) -> bool {
+        node.is_some_and(|node| node.colour == Colour::Red)
     }
+
     fn rotate_left(h: &'static mut RedBlackNode<K, V>) -> &'static mut RedBlackNode<K, V> {
         let mut x = h.right.take().expect("rotate_left requires right child");
         h.right = x.left.take();
@@ -56,13 +61,45 @@ impl<K: Ord + Copy, V: Copy> RedBlackNode<K, V> {
     }
 
     fn flip_colours(h: &mut RedBlackNode<K, V>) {
-        h.colour = Colour::Red;
+        h.colour = match h.colour {
+            Colour::Red => Colour::Black,
+            Colour::Black => Colour::Red,
+        };
         if let Some(ref mut left) = h.left {
-            left.colour = Colour::Black;
+            left.colour = match left.colour {
+                Colour::Red => Colour::Black,
+                Colour::Black => Colour::Red,
+            };
         }
         if let Some(ref mut right) = h.right {
-            right.colour = Colour::Black;
+            right.colour = match right.colour {
+                Colour::Red => Colour::Black,
+                Colour::Black => Colour::Red,
+            };
         }
+    }
+
+    fn balance(
+        mut h: &'static mut RedBlackNode<K, V>,
+        mode: BalanceMode,
+    ) -> &'static mut RedBlackNode<K, V> {
+        if Self::is_red(h.right.as_deref())
+            && (matches!(mode, BalanceMode::Delete)
+                || !Self::is_red(h.left.as_deref()))
+        {
+            h = Self::rotate_left(h);
+        }
+        if Self::is_red(h.left.as_deref())
+            && h.left.as_deref().is_some_and(|left| {
+                Self::is_red(left.left.as_deref())
+            })
+        {
+            h = Self::rotate_right(h);
+        }
+        if Self::is_red(h.left.as_deref()) && Self::is_red(h.right.as_deref()) {
+            Self::flip_colours(h);
+        }
+        h
     }
 }
 
@@ -116,18 +153,7 @@ impl<
             Ordering::Equal => h.value = value,
         }
 
-        // Fix LLRB invariants on the way up
-        if RedBlackNode::is_red(&h.right) && !RedBlackNode::is_red(&h.left) {
-            h = RedBlackNode::rotate_left(h);
-        }
-        if RedBlackNode::is_red(&h.left) && RedBlackNode::is_red(&h.left.as_ref().unwrap().left) {
-            h = RedBlackNode::rotate_right(h);
-        }
-        if RedBlackNode::is_red(&h.left) && RedBlackNode::is_red(&h.right) {
-            RedBlackNode::flip_colours(h);
-        }
-
-        h
+        RedBlackNode::balance(h, BalanceMode::Insert)
     }
 
     pub fn get(&self, key: &K) -> Option<&V> {
@@ -140,5 +166,69 @@ impl<
             }
         }
         None
+    }
+}
+
+impl<P: Pager, K: Ord + Copy + 'static, V: Copy + 'static>
+    RedBlackTree<P, K, V, true>
+{
+    fn move_red_left(mut h: &'static mut RedBlackNode<K, V>) -> &'static mut RedBlackNode<K, V> {
+        RedBlackNode::flip_colours(h);
+        if h.right.as_deref().is_some_and(|right| {
+            RedBlackNode::is_red(right.left.as_deref())
+        }) {
+            let right = h.right.take().expect("move_red_left requires right child");
+            h.right = Some(RedBlackNode::rotate_right(right));
+            h = RedBlackNode::rotate_left(h);
+            RedBlackNode::flip_colours(h);
+        }
+        h
+    }
+
+    fn delete_min_at(
+        mut h: &'static mut RedBlackNode<K, V>,
+    ) -> (
+        Option<&'static mut RedBlackNode<K, V>>,
+        &'static mut RedBlackNode<K, V>,
+    ) {
+        if h.left.is_none() {
+            return (h.right.take(), h);
+        }
+
+        if !RedBlackNode::is_red(h.left.as_deref())
+            && !h.left.as_deref().is_some_and(|left| {
+                RedBlackNode::is_red(left.left.as_deref())
+            })
+        {
+            h = Self::move_red_left(h);
+        }
+
+        let left = h.left.take().expect("delete_min_at requires left child");
+        let (new_left, removed) = Self::delete_min_at(left);
+        h.left = new_left;
+        (Some(RedBlackNode::balance(h, BalanceMode::Delete)), removed)
+    }
+
+    pub fn pop_front(&mut self) -> Result<(K, V), ErrCode> {
+        let Some(mut root) = self.root.take() else {
+            return Err(ErrCode::OutOfBounds);
+        };
+
+        if !RedBlackNode::is_red(root.left.as_deref())
+            && !RedBlackNode::is_red(root.right.as_deref())
+        {
+            root.colour = Colour::Red;
+        }
+
+        let (mut new_root, removed) = Self::delete_min_at(root);
+        if let Some(root) = new_root.as_deref_mut() {
+            root.colour = Colour::Black;
+        }
+        self.root = new_root;
+
+        let key = removed.key;
+        let value = removed.value;
+        self.allocator.free(removed)?;
+        Ok((key, value))
     }
 }
