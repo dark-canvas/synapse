@@ -44,6 +44,10 @@ pub extern "C" fn syscall_test_task() {
             // invoke syscall w/ id == 1 (yield)
             "mov $1, %eax",
             "syscall",
+            // invoke syscall w/ id == 2 (sleep for nanos)
+            "mov $2, %eax",
+            "movq $1000000000, %rdi",
+            "syscall",
             "jmp 1b",
 
             options(att_syntax)

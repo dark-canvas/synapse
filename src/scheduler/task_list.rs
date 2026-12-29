@@ -12,6 +12,7 @@ use crate::scheduler::TaskHandle;
 pub trait TaskList {
     type TaskHandle: TaskHandle;
     
+    //fn peek(&self) -> Option<Self::TaskHandle>;
     fn dequeue(&mut self) -> Option<Self::TaskHandle>;
     fn enqueue(&mut self, handle: Self::TaskHandle);
 }

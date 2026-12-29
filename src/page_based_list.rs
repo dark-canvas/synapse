@@ -39,6 +39,7 @@
 //! 2 and one half of the page is added to the head with the element emdedded into it.  The remaining part of the 
 //! page isn't yet used and is placed in the free list, to be used the next time an element is added to the list.
 
+// TODO: migrate any missing functionality (and the documentation above) to page_based::linked_list
 use crate::pager::Pager;
 use crate::Address;
 use crate::errors::ErrCode;

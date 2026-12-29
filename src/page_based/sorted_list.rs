@@ -1,6 +1,16 @@
 use super::red_black_tree::RedBlackTree;
+use crate::traits::Peekable;
+use crate::pager::Pager;
 
 pub type SortedList<P, K, V> = RedBlackTree<P, K, V, true>;
+
+impl<P: Pager, K: Ord + Copy + 'static, V: Copy + 'static> Peekable for SortedList<P, K, V> {
+    type Type = (K, V);
+    
+    fn peek(&self) -> Option<Self::Type> {
+        self.peek_front()
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -23,9 +33,11 @@ mod tests {
         test_pager.allow_get_physical_address();
 
         let mut list = SortedList::<_, i32, i32>::new(test_pager.get_mock());
+        assert_eq!(list.peek_front(), None);
         for (key, value) in [(5, 50), (1, 10), (3, 30), (1, 11), (2, 20), (5, 51), (0, 0)] {
             list.insert(key, value);
         }
+        assert_eq!(list.peek_front(), Some((0, 0)));
 
         let expected_keys = [0, 1, 1, 2, 3, 5, 5];
         let mut index = 0;

@@ -20,6 +20,7 @@ use crate::scheduler::Task as TaskInterface;
 use crate::scheduler::TaskHandle as TaskHandleInterface;
 use crate::scheduler::TaskList as TaskListInterface;
 use crate::scheduler::TaskMap as _;
+use crate::scheduler::TaskState;
 
 extern "sysv64" fn kernel_task_trampoline(func: fn()) -> ! {
     func();
@@ -38,6 +39,7 @@ pub struct Task {
     pub cr3: u64, // physical address and flags
     pub user_gs_base: VirtualAddress,
     pub kernel_stack_pointer: VirtualAddress, // points into kernel_stack
+    pub state: TaskState,
     pub cs: u16,
     pub ss: u16,
     pub cpu: CpuId,                      // The last CPU the task ran on
@@ -82,6 +84,7 @@ impl Task {
         // alloc addr space here
         self.cs = CS::get_reg().0;
         self.ss = SS::get_reg().0;
+        self.state = TaskState::Ready;
 
         println!("Kernel Task initialized with RIP: {:#x}, RSP: {:#x}, RDI: {:#x}, RFLAGS: {:#x}, CR3: {:#x}", 
             self.rip, self.registers.rsp, self.registers.rdi, self.rflags, self.cr3);
@@ -107,6 +110,7 @@ impl Task {
         self.cr3 = address_space.cr3();
         self.cs = RING_3_CODE_SELECTOR;
         self.ss = RING_3_DATA_SELECTOR;
+        self.state = TaskState::Ready;
 
         println!("User Task initialized with RIP: {:#x}, RSP: {:#x}, RDI: {:#x}, RFLAGS: {:#x}, CR3: {:#x}", 
             self.rip, self.registers.rsp, self.registers.rdi, self.rflags, self.cr3);

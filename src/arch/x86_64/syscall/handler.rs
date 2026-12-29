@@ -1,4 +1,5 @@
 use core::ffi::CStr;
+use core::time::Duration;
 
 use crate::arch::x86_64::global_data;
 use crate::arch::x86_64::scheduler::ContextSwitchSource;
@@ -6,6 +7,7 @@ use crate::arch::x86_64::scheduler::context_switch_handler;
 use crate::arch::x86_64::scheduler::scheduler_get_next_task;
 use crate::arch::x86_64::smp::CpuState;
 use crate::arch::x86_64::smp::get_current_task;
+use crate::scheduler::Scheduler as _;
 use crate::scheduler::TaskMap as _;
 
 // REVISIT: as some point, each of these handlers should move to their own namespace, eg:
@@ -34,6 +36,11 @@ extern "sysv64" fn syscall_yield() {
 
 extern "sysv64" fn syscall_handle_sleep_ns() {
     let current_task_handle = get_current_task();
+    // TODO: a lock-less read-only way to convert a task-handle to a task...
+    // The API below takes a task-handle (should it take a task?) which 
+    // means it'll have to lookup the task again...
+    // We need to look it up here in order to get the saved parameters (namely 
+    // the nanosecond wait time, in the rdi register))
     let global_data = global_data::GlobalData::get();
     let task_map = global_data.task_map.lock().unwrap();
     let task = task_map.get(current_task_handle).unwrap();
@@ -42,10 +49,9 @@ extern "sysv64" fn syscall_handle_sleep_ns() {
     // as part of the context switch handler, all the registers have been saved, 
     // which includes the parameters (as passed in the syscalL) for this 
     // sleep_ns call
-    let sleep_ns_duration = task.registers.rdi;
+    let sleep_ns_duration = Duration::from_nanos(task.registers.rdi);
     let cpu_state = CpuState::get_local_cpu_state();
-    // TODO:
-    //cpu_state.scheduler.sleep_task(task, sleep_ns_duration);
+    cpu_state.scheduler.sleep_task(current_task_handle, sleep_ns_duration);
 
     scheduler_get_next_task();
 }

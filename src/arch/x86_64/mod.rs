@@ -12,11 +12,13 @@ mod pit;
 mod scheduler;
 mod smp;
 mod syscall;
+mod tsc;
 #[macro_use]
 mod util;
 mod x2apic;
 
 use crate::arch::x86_64::cpu::CpuFeature;
+pub(crate) use crate::arch::x86_64::tsc::rdtsc;
 use crate::arch::x86_64::x2apic::timer::timer_init;
 use crate::idle::idle_task;
 use crate::pager::Pager as _;
@@ -96,6 +98,7 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
     }
     syscall::init(); // depends on cpu id (for now; debug)
     x2apic::init();
+    tsc::init(); // depends on cpu-state
 
 
     let cpu_state = CpuState::get_local_cpu_state();

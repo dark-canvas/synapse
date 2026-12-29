@@ -24,6 +24,7 @@ mod scheduler;
 mod smp;
 mod stack;
 mod sync;
+mod traits;
 mod types;
 
 pub use types::{Address, CpuId};

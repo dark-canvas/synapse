@@ -1,9 +1,10 @@
+use core::time::Duration;
+
 use x86_64::VirtAddr;
 
 use super::Task;
 use super::TaskMap;
 use super::TaskList;
-use super::TASK_MAP_BASE_ADDRESS;
 use super::super::GlobalData;
 use super::super::smp::CpuState;
 use crate::arch::x86_64::X86_PAGER;
@@ -12,25 +13,18 @@ use crate::arch::x86_64::gdt::RING_0_DATA_SELECTOR;
 use crate::arch::x86_64::interrupts::DisableGuard;
 use crate::arch::x86_64::scheduler::TaskHandle;
 use crate::arch::x86_64::smp::per_cpu_data;
+use crate::arch::x86_64::tsc::TscReading;
 use crate::arch::x86_64::util::registers::set_cr3;
 use crate::arch::x86_64::pager::Pager;
 use crate::arch::x86_64::pager::X86AddressSpace;
+use crate::arch::x86_64::rdtsc;
 use crate::errors::ErrCode;
+use crate::page_based::SortedList;
 use crate::pager::VirtualAddress;
 use crate::scheduler::Scheduler as SchedulerInterface;
 use crate::scheduler::Task as TaskInterface;
 use crate::scheduler::TaskMap as _;
-
-/* 
-#[unsafe(naked)]
-pub extern "sysv64" fn yield_task_asm()
-{
-    context_switch_handler!(
-        ContextSwitchSource::Syscall,
-        scheduler_get_next_task
-    );
-}
-    */
+use crate::scheduler::TaskState;
 
 // TODO: implement a yield_task() function that can be called from ring0
 // It would probably be another ContextSwitchSource (KernelYield) and 
@@ -49,17 +43,8 @@ static SCHEDULER_GET_NEXT_TASK_REF: unsafe extern "C" fn() = scheduler_get_next_
 
 pub struct Scheduler {
     tasks: TaskList<&'static Pager>,
+    blocked_tasks: SortedList<&'static Pager, TscReading, TaskHandle>,
     //pager: &Pager,
-}
-
-// why?
-impl Default for Scheduler {
-    fn default() -> Self {
-        let pager = X86_PAGER.get().unwrap();
-        Self {
-            tasks: TaskList::new(pager),
-        }
-    }
 }
 
 #[allow(dead_code)]
@@ -69,6 +54,7 @@ impl Scheduler {
         let pager = X86_PAGER.get().unwrap();
         let scheduler = Scheduler {
             tasks: TaskList::new(pager),
+            blocked_tasks: SortedList::new(pager),
         };
         // Create a task for what is running right now (i.e., the kernel).  We don't need to initialize 
         // the registers here, as the first time we yield, we'll save off the current state of the kernel.
@@ -79,6 +65,7 @@ impl Scheduler {
         task.cs = RING_0_CODE_SELECTOR;
         task.ss = RING_0_DATA_SELECTOR;
         task.rflags = 0x202;
+        task.state = TaskState::Ready;
         // do we need to set kernel_stack_pointer for a kernel task?
         let cpu_state = CpuState::get_local_cpu_state();
         cpu_state.current_tid = task.get_handle();
@@ -89,11 +76,13 @@ impl Scheduler {
 }
 
 impl SchedulerInterface for Scheduler {
+    type Ticks = TscReading;
     type Task = Task;
     type TaskHandle = TaskHandle;
     type TaskMap = TaskMap<&'static Pager>;
     type TaskList = TaskList<&'static Pager>;
     type AddressSpace = X86AddressSpace;
+    type BlockedTaskList = SortedList<&'static Pager, TscReading, Self::TaskHandle>;
 
     fn new_kernel_task(&mut self, func: fn()) -> Result<Self::TaskHandle, ErrCode> {
         // TODO... need a better way to handle this:
@@ -131,13 +120,51 @@ impl SchedulerInterface for Scheduler {
     fn get_active_tasks(&mut self) -> &mut Self::TaskList {
         &mut self.tasks
     }
+
+    fn get_blocked_tasks(&mut self) -> &mut Self::BlockedTaskList {
+        &mut self.blocked_tasks
+    }
+
+    fn sleep_task(&mut self, task_handle: TaskHandle, dur: Duration) {
+        let current = rdtsc!();
+        let rdtsc_value = current + TscReading::from_duration(dur);
+
+        let global_data = GlobalData::get();
+        let task_map = global_data.task_map.lock().unwrap();
+        let task = task_map.get_mut(task_handle).unwrap();
+        drop(task_map);
+        task.state = TaskState::Blocked;
+
+        println!("putting {} to sleep for {}ms", task_handle, dur.as_millis());
+        self.blocked_tasks.insert(rdtsc_value, task_handle);
+    }
+
+    fn wake_task(&mut self, task_handle: TaskHandle) {
+        let global_data = GlobalData::get();
+        let task_map = global_data.task_map.lock().unwrap();
+        let task = task_map.get_mut(task_handle).unwrap();
+        drop(task_map);
+        task.state = TaskState::Ready;
+
+        println!("waking {} at {} tsc ticks", task_handle, rdtsc!().as_u64());
+    }
+
+    fn get_now() -> TscReading {
+        rdtsc!()
+    }
     
     fn switch_to_task(&mut self, task_handle: Self::TaskHandle) {
         let cpu_state = CpuState::get_local_cpu_state();
         let cpu_id = cpu_state.get_cpu_id();
 
         // Add the former current task back to the end (TODO: if still able to run)
-        self.tasks.enqueue(cpu_state.current_tid).unwrap();
+            let global_data = GlobalData::get();
+        let task_map = global_data.task_map.lock().unwrap();
+        let task = task_map.get(cpu_state.current_tid).unwrap();
+        drop(task_map);
+        if task.state == TaskState::Ready {
+            self.tasks.enqueue(cpu_state.current_tid).unwrap();
+        }
 
         // Locks the same global mutex...
         let task_map = GlobalData::get().task_map.lock().unwrap();
