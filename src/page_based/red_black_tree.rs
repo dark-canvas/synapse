@@ -334,6 +334,17 @@ impl<
         Iter::new(self.root.as_deref())
     }
 
+    pub fn peek_front(&self) -> Option<(K, V)> {
+        let mut current = self.root.as_deref();
+        while let Some(node) = current {
+            match node.left.as_deref() {
+                Some(left) => current = Some(left),
+                None => return Some((node.key, node.value)),
+            }
+        }
+        None
+    }
+
     pub fn remove(&mut self, key: &K) -> Result<Option<V>, ErrCode> {
         let Some(mut root) = self.root.take() else {
             return Ok(None);

@@ -41,7 +41,12 @@ where
 
 impl<P> TaskMap<P>
 where
-    P: Pager + Copy,
+    P: Pager + Copy, // TODO: confirm, but I think this is needs Copy because it's
+                     // copied to both tasks and free_stack... but in that case, it's a 
+                     // reference... is there a way to guarantee it's a reference?
+                     // We don't want something to accidentally copy the pager itself... 
+                     // the pager *needs* to be a singleton!
+                     // Would it make sense to have a PagerRef trait?
 {
     pub fn new(pager: P) -> Result<TaskMap<P>, ErrCode> {
         Self::new_at(pager,
@@ -90,7 +95,7 @@ where
 
 impl<P> TaskMapInterface for TaskMap<P>
 where
-    P: Pager + Copy,
+    P: Pager + Copy, // TODO: why does this need Copy!?
 {
     type Task = Task;
     type TaskHandle = TaskHandle;

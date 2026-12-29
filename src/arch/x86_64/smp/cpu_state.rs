@@ -28,12 +28,13 @@ pub struct CpuState {
     pub state: State,
     // u8 here
     // u8 here
-    // u32 here
+    pub tsc_ticks_per_ms: u32,
     pub current_tid: TaskHandle, // u64
     pub config: Address, // Address of config from bootloader (struct needs to be default initializeable)
     pub scheduler: Scheduler,
     pub lapic: LocalApic,
     pub lapic_timer_ticks_per_ms: u32,
+    // u32 here
     // TODO: move these around; order them for cache consistency, 
     // with the most commonly queried values within the first 64 bytes
     pub current_kernel_stack_pointer: u64,

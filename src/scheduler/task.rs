@@ -1,11 +1,14 @@
 use super::TaskHandle;
 
+#[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
 pub enum TaskType {
     KernelTask,
     UserTask,
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum TaskState {
     Ready,
     Running,

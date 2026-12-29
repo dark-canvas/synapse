@@ -1,3 +1,4 @@
+mod blocked_task_list;
 mod context_switch;
 mod interrupt;
 mod task;

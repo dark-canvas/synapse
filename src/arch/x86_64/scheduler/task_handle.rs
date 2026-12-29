@@ -1,7 +1,7 @@
 use core::fmt::{self, Display};
 use crate::scheduler::TaskHandle as TaskHandleInterface;
 
-#[derive(Copy, Clone, PartialEq)]
+#[derive(Copy, Clone, PartialEq, Debug)]
 pub struct TaskHandle(u64);
 
 impl TaskHandle {
