@@ -19,6 +19,47 @@ mod tests {
     use crate::page_based::RedBlackTree;
     use crate::pager::test_helpers::TestPager;
     use crate::pager::{PhysicalAddress, VirtualAddress};
+    use crate::traits::Peekable as _;
+
+    #[test]
+    fn peek_is_stable_and_tracks_pop_front_across_empty_transitions() {
+        let mut test_pager = TestPager::new();
+        let phys_addr = PhysicalAddress(0x1000);
+        test_pager.allow_allocate_physical(phys_addr);
+
+        let backing_store = std::boxed::Box::new([0u8; 4096]);
+        let virt_addr = VirtualAddress(backing_store.as_ptr() as usize as crate::Address);
+        test_pager.add_mapping(phys_addr, virt_addr);
+        test_pager.allow_get_virtual_address();
+        test_pager.allow_get_physical_address();
+
+        let mut list = SortedList::<_, i32, i32>::new(test_pager.get_mock()).unwrap();
+        assert_eq!(list.peek(), None);
+
+        list.insert(2, 20).unwrap();
+        list.insert(1, 10).unwrap();
+        list.insert(1, 11).unwrap();
+
+        let first = list.peek().unwrap();
+        assert_eq!(first.0, 1);
+        assert_eq!(list.peek(), Some(first));
+        assert_eq!(list.pop_front(), Ok(first));
+
+        let next = list.peek().unwrap();
+        assert_eq!(next.0, 1);
+        assert_eq!(list.peek(), Some(next));
+        assert_eq!(list.pop_front(), Ok(next));
+
+        assert_eq!(list.peek(), Some((2, 20)));
+        assert_eq!(list.pop_front(), Ok((2, 20)));
+        assert_eq!(list.peek(), None);
+        assert_eq!(list.pop_front(), Err(ErrCode::OutOfBounds));
+
+        list.insert(3, 30).unwrap();
+        assert_eq!(list.peek(), Some((3, 30)));
+        assert_eq!(list.pop_front(), Ok((3, 30)));
+        assert_eq!(list.peek(), None);
+    }
 
     #[test]
     fn pop_front_returns_keys_in_order_and_keeps_duplicates() {
