@@ -32,10 +32,10 @@ mod tests {
         test_pager.allow_get_virtual_address();
         test_pager.allow_get_physical_address();
 
-        let mut list = SortedList::<_, i32, i32>::new(test_pager.get_mock());
+        let mut list = SortedList::<_, i32, i32>::new(test_pager.get_mock()).unwrap();
         assert_eq!(list.peek_front(), None);
         for (key, value) in [(5, 50), (1, 10), (3, 30), (1, 11), (2, 20), (5, 51), (0, 0)] {
-            list.insert(key, value);
+            list.insert(key, value).unwrap();
         }
         assert_eq!(list.peek_front(), Some((0, 0)));
 
@@ -75,11 +75,11 @@ mod tests {
         test_pager.allow_get_virtual_address();
         test_pager.allow_get_physical_address();
 
-        let mut tree = RedBlackTree::<_, i32, i32>::new(test_pager.get_mock());
+        let mut tree = RedBlackTree::<_, i32, i32>::new(test_pager.get_mock()).unwrap();
         for (key, value) in [(4, 40), (2, 20), (6, 60), (1, 10), (3, 30), (5, 50), (7, 70)] {
-            tree.insert(key, value);
+            tree.insert(key, value).unwrap();
         }
-        tree.insert(4, 41);
+        tree.insert(4, 41).unwrap();
 
         assert_eq!(tree.remove(&4), Ok(Some(41)));
         assert_eq!(tree.remove(&4), Ok(None));

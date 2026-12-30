@@ -32,7 +32,7 @@ const _: () = {
 
 pub struct TaskMap<P>
 where
-    P: Pager + Copy,
+    P: Pager,
 {
     tasks: OnDemandArray<P, Task>,
     free_stack: OnDemandStack<P, TaskHandle>,
@@ -41,21 +41,30 @@ where
 
 impl<P> TaskMap<P>
 where
-    P: Pager + Copy, // TODO: confirm, but I think this is needs Copy because it's
-                     // copied to both tasks and free_stack... but in that case, it's a 
-                     // reference... is there a way to guarantee it's a reference?
-                     // We don't want something to accidentally copy the pager itself... 
-                     // the pager *needs* to be a singleton!
-                     // Would it make sense to have a PagerRef trait?
+    P: Pager,
 {
-    pub fn new(pager: P) -> Result<TaskMap<P>, ErrCode> {
-        Self::new_at(pager,
+    // Both backing collections own a pager value, so construction duplicates P.
+    pub fn new(pager: P) -> Result<TaskMap<P>, ErrCode>
+    where
+        P: Copy,
+    {
+        Self::new_at(
+            pager,
             TASK_MAP_BASE_ADDRESS,
             TASK_MAP_FREE_STACK_BASE,
-            TASK_MAP_MAX_TASKS)
+            TASK_MAP_MAX_TASKS,
+        )
     }
 
-    pub fn new_at(pager: P, array_base: VirtualAddress, free_stack_base: VirtualAddress, max_handles: usize) -> Result<TaskMap<P>, ErrCode> {
+    pub fn new_at(
+        pager: P,
+        array_base: VirtualAddress,
+        free_stack_base: VirtualAddress,
+        max_handles: usize,
+    ) -> Result<TaskMap<P>, ErrCode>
+    where
+        P: Copy,
+    {
         Ok(TaskMap {
             tasks: OnDemandArray::new(pager, array_base, max_handles),
             free_stack: OnDemandStack::new(pager, free_stack_base, max_handles),
@@ -95,7 +104,7 @@ where
 
 impl<P> TaskMapInterface for TaskMap<P>
 where
-    P: Pager + Copy, // TODO: why does this need Copy!?
+    P: Pager,
 {
     type Task = Task;
     type TaskHandle = TaskHandle;

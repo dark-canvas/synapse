@@ -104,7 +104,8 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
     let cpu_state = CpuState::get_local_cpu_state();
 
     // must be initialized after smp::init() as it uses cpu_mutex (to access the task map)
-    cpu_state.scheduler = Scheduler::new(/*&GlobalData::get().task_map*/);
+    cpu_state.scheduler = Scheduler::new(/*&GlobalData::get().task_map*/)
+        .expect("failed to create scheduler");
     // todo: scheduler::init() instead
 
     timer_init();

@@ -44,17 +44,16 @@ static SCHEDULER_GET_NEXT_TASK_REF: unsafe extern "C" fn() = scheduler_get_next_
 pub struct Scheduler {
     tasks: TaskList<&'static Pager>,
     blocked_tasks: SortedList<&'static Pager, TscReading, TaskHandle>,
-    //pager: &Pager,
 }
 
 #[allow(dead_code)]
 impl Scheduler {
     // REVISIT: pass in the taskmap?  Or continue to get it from GlobalData?
-    pub fn new() -> Self {
+    pub fn new() -> Result<Self, ErrCode> {
         let pager = X86_PAGER.get().unwrap();
         let scheduler = Scheduler {
             tasks: TaskList::new(pager),
-            blocked_tasks: SortedList::new(pager),
+            blocked_tasks: SortedList::new(pager)?,
         };
         // Create a task for what is running right now (i.e., the kernel).  We don't need to initialize 
         // the registers here, as the first time we yield, we'll save off the current state of the kernel.
@@ -71,7 +70,7 @@ impl Scheduler {
         cpu_state.current_tid = task.get_handle();
         println!("Set current task ID to {} for CPU {}", cpu_state.current_tid, cpu_state.get_cpu_id());
 
-        scheduler
+        Ok(scheduler)
     }
 }
 
@@ -125,6 +124,10 @@ impl SchedulerInterface for Scheduler {
         &mut self.blocked_tasks
     }
 
+    // REVISIT: if the scheduler trait contained a method to create a time n the future (using the same units at get_now())
+    // Then the sleep_task and wake_task functions could be made portable and included in the trait.
+    // Would also require a set_state() function on the Task trait (and would then start to actually require the task map 
+    // to be visible in the scheduler trait, or require a get_task(handle) function in the scheduler trait)
     fn sleep_task(&mut self, task_handle: TaskHandle, dur: Duration) {
         let current = rdtsc!();
         let rdtsc_value = current + TscReading::from_duration(dur);
@@ -136,7 +139,9 @@ impl SchedulerInterface for Scheduler {
         task.state = TaskState::Blocked;
 
         println!("putting {} to sleep for {}ms", task_handle, dur.as_millis());
-        self.blocked_tasks.insert(rdtsc_value, task_handle);
+        self.blocked_tasks
+            .insert(rdtsc_value, task_handle)
+            .expect("failed to insert blocked task");
     }
 
     fn wake_task(&mut self, task_handle: TaskHandle) {
@@ -157,7 +162,7 @@ impl SchedulerInterface for Scheduler {
         let cpu_state = CpuState::get_local_cpu_state();
         let cpu_id = cpu_state.get_cpu_id();
 
-        // Add the former current task back to the end (TODO: if still able to run)
+        // Add the former current task back to the end if still able to run
             let global_data = GlobalData::get();
         let task_map = global_data.task_map.lock().unwrap();
         let task = task_map.get(cpu_state.current_tid).unwrap();
