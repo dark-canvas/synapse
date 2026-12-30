@@ -2,24 +2,14 @@ use core::arch::asm;
 
 use x86_64::structures::paging::PageTableFlags;
 
-use crate::{
-    arch::x86_64::{
-        X86_PAGER, 
-        pager::{
-            PageType, 
-            physical_mirror
-        }, 
-        smp::{
-            self, 
-            CpuState
-        }
-    }, 
-    pager::{
-        Pager as _, 
-        VirtualAddress
-    }, 
-    scheduler::Scheduler as _
-};
+use crate::arch::x86_64::X86_PAGER;
+use crate::arch::x86_64::pager::PageType;
+use crate::arch::x86_64::pager::physical_mirror;
+use crate::arch::x86_64::smp;
+use crate::arch::x86_64::smp::CpuState;
+use crate::pager::Pager as _;
+use crate::pager::VirtualAddress;
+use crate::scheduler::Scheduler as _;
 
 pub fn perform_syscall_test() {
     unsafe {

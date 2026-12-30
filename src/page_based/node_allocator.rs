@@ -62,7 +62,9 @@ where
         let page_mask = self.pager.get_page_mask();
 
         let page_start = PhysicalAddress(page.0 & !page_mask); // or just an assert?
-        let virt_start = self.pager.get_virtual_address(&self.pager.kernel_address_space(), page_start).unwrap();
+        let virt_start = self
+            .pager
+            .get_virtual_address(&self.pager.kernel_address_space(), page_start)?;
         
         let node_size = core::mem::size_of::<T>(); 
         let mut offset = offset;
@@ -83,7 +85,7 @@ where
             let new_node = unsafe { &mut *(virt.0 as *mut T) };
 
             let mut offset = core::mem::size_of::<T>();
-            self.use_page(phys, offset);
+            self.use_page(phys, offset)?;
             Ok(new_node)
         } else {
             // pop a node from the free list

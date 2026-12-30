@@ -15,6 +15,7 @@ impl Queue for BlockedTaskList
     }
 
     fn enqueue(&mut self, data: Self::Type) {
-        self.insert(data.0, data.1);
+        self.insert(data.0, data.1)
+            .expect("failed to insert blocked task");
     }
 }

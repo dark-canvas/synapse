@@ -19,12 +19,9 @@ use crate::scheduler::TaskMap as _;
 extern "sysv64" fn syscall_invalid() -> isize { -38 }
 
 extern "sysv64" fn syscall_exit(return_code: u64) {
+    // TODO: actually stop the task and reclaim any memory
     println!("Exit w/ return code {}", return_code);
 }
-
-// TODO: need a generic way for syscalls to save off their params, call the 
-// context_handler macro, and then the relevant rust code... ideally without needing 
-// these interstitial functions like yield_task_asm
 
 #[unsafe(naked)]
 extern "sysv64" fn syscall_yield() {
