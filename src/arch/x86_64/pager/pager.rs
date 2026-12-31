@@ -19,7 +19,7 @@ use crate::logger::{
     LOG_BORROW_1GB, LOG_BORROW_2MB, LOG_FREE_1GB, LOG_FREE_2MB, LOG_FREE_4KB,
 };
 use crate::pager::Pager as PagerInterface;
-use crate::pager::{PagerError, PhysicalAddress, VirtualAddress};
+use crate::pager::{PageCreationFlags, PagerError, PhysicalAddress, VirtualAddress};
 use crate::types::Address;
 
 use super::{
@@ -830,6 +830,7 @@ impl Pager {
         let pl3_index = ((virtual_addr >> 30) & 0o777) as usize;
         let pl2_index = ((virtual_addr >> 21) & 0o777) as usize;
         let pl1_index = ((virtual_addr >> 12) & 0o777) as usize;
+        let table_flags = Self::page_table_flags_for_table(flags);
 
         //println!("Mapping physical address 0x{:x} to virtual address 0x{:x} with flags 0x{:?}", phys_addr, virtual_addr, flags);
 
@@ -839,9 +840,10 @@ impl Pager {
         if pl4_entry.is_unused() {
             let new_frame = (create_page_table)().ok_or("Couldn't create page table")?;
             //info!("Setting PML4 entry {} to new frame at {:?}", pl4_index, new_frame.start_address());
-            pl4_entry.set_addr(new_frame.start_address(), flags | x86_64::structures::paging::PageTableFlags::PRESENT);
+            pl4_entry.set_addr(new_frame.start_address(), table_flags | x86_64::structures::paging::PageTableFlags::PRESENT);
             //info!("Set PML4 entry {} to new frame at {:?}", pl4_index, new_frame.start_address());
         }
+        Self::ensure_page_table_entry_permissions(pl4_entry, table_flags);
 
         let pl3_table = entry_to_table(&pl4_entry);
         let pl3_entry = &mut pl3_table[pl3_index];
@@ -852,10 +854,11 @@ impl Pager {
                 return Ok(());
             }
             let new_frame = (create_page_table)().ok_or("Couldn't create page table")?;
-            pl3_entry.set_addr(new_frame.start_address(), flags | x86_64::structures::paging::PageTableFlags::PRESENT);
+            pl3_entry.set_addr(new_frame.start_address(), table_flags | x86_64::structures::paging::PageTableFlags::PRESENT);
         } else if page_type == PageType::Page1GB {
             return Err("Virtual address already mapped");
         }
+        Self::ensure_page_table_entry_permissions(pl3_entry, table_flags);
 
         let pl2_table = entry_to_table(&pl3_entry);
         let pl2_entry = &mut pl2_table[pl2_index];
@@ -866,10 +869,11 @@ impl Pager {
                 return Ok(());
             }
             let new_frame = (create_page_table)().ok_or("Couldn't create page table")?;
-            pl2_entry.set_addr(new_frame.start_address(), flags | x86_64::structures::paging::PageTableFlags::PRESENT);
+            pl2_entry.set_addr(new_frame.start_address(), table_flags | x86_64::structures::paging::PageTableFlags::PRESENT);
         } else if page_type == PageType::Page2MB {
             return Err("Virtual address already mapped");
         }
+        Self::ensure_page_table_entry_permissions(pl2_entry, table_flags);
 
         let pl1_table = entry_to_table(&pl2_entry);
         let pl1_entry = &mut pl1_table[pl1_index];
@@ -881,6 +885,30 @@ impl Pager {
         pl1_entry.set_addr(PhysAddr::new(phys_addr as u64), flags | x86_64::structures::paging::PageTableFlags::PRESENT);
 
         Ok(())
+    }
+
+    fn ensure_page_table_entry_permissions(entry: &mut PageTableEntry, flags: PageTableFlags) {
+        let mut entry_flags = entry.flags();
+        entry_flags.remove(PageTableFlags::NO_EXECUTE);
+        entry_flags.insert(flags);
+        entry.set_flags(entry_flags);
+    }
+
+    fn page_table_flags_for_creation(page_creation_flags: PageCreationFlags) -> PageTableFlags {
+        match page_creation_flags {
+            PageCreationFlags::KernelCode => PageTableFlags::empty(),
+            PageCreationFlags::UserspaceCode => PageTableFlags::USER_ACCESSIBLE,
+            PageCreationFlags::KernelData => PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
+            PageCreationFlags::UserspaceData => {
+                PageTableFlags::WRITABLE
+                    | PageTableFlags::USER_ACCESSIBLE
+                    | PageTableFlags::NO_EXECUTE
+            }
+        }
+    }
+
+    fn page_table_flags_for_table(leaf_flags: PageTableFlags) -> PageTableFlags {
+        PageTableFlags::WRITABLE | (leaf_flags & PageTableFlags::USER_ACCESSIBLE)
     }
 
     fn ensure_mapped_page(&self, addr_space: &X86AddressSpace, virtual_addr: VirtualAddress, page_type: PageType, flags: PageTableFlags) -> Result<bool, &'static str> {
@@ -1105,14 +1133,14 @@ impl PagerInterface for Pager {
     }
 
     // TODO: move into page interface as a provided method
-    fn allocate_virtual(&self, addr_space: &Self::AddressSpace, num_pages: usize, base_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode> {
+    fn allocate_virtual(&self, addr_space: &Self::AddressSpace, page_creation_flags: PageCreationFlags, num_pages: usize, base_addr: VirtualAddress) -> Result<VirtualAddress, ErrCode> {
         let mut to_addr = base_addr;
         let mut first_mapped : Option<VirtualAddress> = None;
         for _ in 0..num_pages {
             if !self.is_mapped(addr_space, to_addr) {
                 //println!("0x{:x} not mapped; mapping", to_addr.0);
                 let phys_addr = self.allocate_physical()?;
-                PagerInterface::map_physical_to_virtual(self, addr_space, phys_addr, to_addr)?;
+                PagerInterface::map_physical_to_virtual(self, addr_space, page_creation_flags, phys_addr, to_addr)?;
                 if first_mapped.is_none() {
                     first_mapped = Some(to_addr);
                 }
@@ -1127,7 +1155,7 @@ impl PagerInterface for Pager {
         Ok(first_mapped.unwrap())
     }
 
-    fn free_virtual(&self, addr_space: &Self::AddressSpace, _num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode> {
+    fn free_virtual(&self, addr_space: &Self::AddressSpace, _page_creation_flags: PageCreationFlags, _num: usize, base_addr: VirtualAddress) -> Result<(), ErrCode> {
         // TODO: use _num, for now just...
         assert_eq!(_num, 1);
 
@@ -1159,21 +1187,22 @@ impl PagerInterface for Pager {
         Ok(())
     }
 
-    fn map_physical_to_virtual(&self, addr_space: &Self::AddressSpace, phys_addr: PhysicalAddress, virt_addr: VirtualAddress) -> Result<(), ErrCode> {
+    fn map_physical_to_virtual(&self, addr_space: &Self::AddressSpace, page_creation_flags: PageCreationFlags, phys_addr: PhysicalAddress, virt_addr: VirtualAddress) -> Result<(), ErrCode> {
+        let flags = Self::page_table_flags_for_creation(page_creation_flags);
         self.map_physical_to_virtual(
             addr_space,
             phys_addr, 
             virt_addr, 
             PageType::Page4KB,
-            PageTableFlags::WRITABLE).map_err( |_| { ErrCode::Pager(PagerError::UnmappedVirtualAddress(virt_addr)) } ) ;
+            flags).map_err( |_| { ErrCode::Pager(PagerError::UnmappedVirtualAddress(virt_addr)) } ) ;
         Ok(())
     }
 
-    fn get_virtual_address(&self, _addr_space: &Self::AddressSpace, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode> {
+    fn get_virtual_address(&self, _addr_space: &Self::AddressSpace, _page_creation_flags: PageCreationFlags, addr: PhysicalAddress) -> Result<VirtualAddress, ErrCode> {
         Ok(VirtualAddress(addr.0 + PHYSICAL_OFFSET))
     }
 
-    fn get_physical_address(&self, addr_space: &Self::AddressSpace, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode> {
+    fn get_physical_address(&self, addr_space: &Self::AddressSpace, _page_creation_flags: PageCreationFlags, addr: VirtualAddress) -> Result<PhysicalAddress, ErrCode> {
         self.virtual_to_physical(addr_space, addr).ok_or(
             ErrCode::Pager(PagerError::UnmappedVirtualAddress(addr))
         )
@@ -1192,6 +1221,37 @@ mod tests {
 
     use crate::arch::x86_64::pager::address_aggregator::PageBucket;
     use crate::arch::x86_64::pager::page_stack::ADDRESSES_PER_PAGE;
+
+    #[test]
+    fn page_creation_flags_map_to_expected_permissions() {
+        let kernel_code = Pager::page_table_flags_for_creation(PageCreationFlags::KernelCode);
+        assert!(!kernel_code.contains(PageTableFlags::USER_ACCESSIBLE));
+        assert!(!kernel_code.contains(PageTableFlags::WRITABLE));
+        assert!(!kernel_code.contains(PageTableFlags::NO_EXECUTE));
+
+        let kernel_data = Pager::page_table_flags_for_creation(PageCreationFlags::KernelData);
+        assert!(!kernel_data.contains(PageTableFlags::USER_ACCESSIBLE));
+        assert!(kernel_data.contains(PageTableFlags::WRITABLE));
+        assert!(kernel_data.contains(PageTableFlags::NO_EXECUTE));
+
+        let user_code = Pager::page_table_flags_for_creation(PageCreationFlags::UserspaceCode);
+        assert!(user_code.contains(PageTableFlags::USER_ACCESSIBLE));
+        assert!(!user_code.contains(PageTableFlags::WRITABLE));
+        assert!(!user_code.contains(PageTableFlags::NO_EXECUTE));
+
+        let user_data = Pager::page_table_flags_for_creation(PageCreationFlags::UserspaceData);
+        assert!(user_data.contains(PageTableFlags::USER_ACCESSIBLE));
+        assert!(user_data.contains(PageTableFlags::WRITABLE));
+        assert!(user_data.contains(PageTableFlags::NO_EXECUTE));
+
+        let mut parent_entry = PageTableEntry::new();
+        parent_entry.set_flags(PageTableFlags::PRESENT | PageTableFlags::NO_EXECUTE);
+        let user_table_flags = Pager::page_table_flags_for_table(user_code);
+        Pager::ensure_page_table_entry_permissions(&mut parent_entry, user_table_flags);
+        assert!(parent_entry.flags().contains(PageTableFlags::WRITABLE));
+        assert!(parent_entry.flags().contains(PageTableFlags::USER_ACCESSIBLE));
+        assert!(!parent_entry.flags().contains(PageTableFlags::NO_EXECUTE));
+    }
 
     struct TestPagerConfig {
         count_4kb_pages: usize,

@@ -94,8 +94,9 @@ impl Task {
 
     pub fn initialize_user_task(
         &mut self,
-        entry: VirtualAddress,
         address_space: X86AddressSpace,
+        entry: VirtualAddress,
+        stack_pointer: VirtualAddress,
     ) {
         self.rip = entry.0;
         
@@ -103,8 +104,7 @@ impl Task {
             + self.kernel_stack.len() as u64;
         self.kernel_stack_pointer = VirtualAddress(stack_top);
         
-        // TODO: allocate; don't hard code
-        self.registers.rsp = 0x400800;
+        self.registers.rsp = stack_pointer.0;
 
         self.rflags = 0x202; // Interrupt Enable flag
         self.cr3 = address_space.cr3();

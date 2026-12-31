@@ -1,6 +1,7 @@
 
 use core::marker::PhantomData;
 use crate::errors::ErrCode;
+use crate::pager::PageCreationFlags;
 use crate::pager::Pager;
 use crate::pager::{PhysicalAddress, VirtualAddress};
 use satus_struct::types::Address;
@@ -39,7 +40,7 @@ where
 
     pub fn free(&mut self, node: &T) -> Result<(), ErrCode> {
         let virtual_address = VirtualAddress(node as *const T as Address);
-        let phys = self.pager.get_physical_address(&self.pager.kernel_address_space(), virtual_address)?;
+        let phys = self.pager.get_physical_address(&self.pager.kernel_address_space(), PageCreationFlags::KernelData, virtual_address)?;
         self.free_phys(phys, virtual_address)
     }
 
@@ -64,7 +65,7 @@ where
         let page_start = PhysicalAddress(page.0 & !page_mask); // or just an assert?
         let virt_start = self
             .pager
-            .get_virtual_address(&self.pager.kernel_address_space(), page_start)?;
+            .get_virtual_address(&self.pager.kernel_address_space(), PageCreationFlags::KernelData, page_start)?;
         
         let node_size = core::mem::size_of::<T>(); 
         let mut offset = offset;
@@ -80,7 +81,7 @@ where
         if self.free.0 == 0 {
             // allocate a new node
             let phys = self.pager.allocate_physical()?;
-            let virt = self.pager.get_virtual_address(&self.pager.kernel_address_space(), phys)?;
+            let virt = self.pager.get_virtual_address(&self.pager.kernel_address_space(), PageCreationFlags::KernelData, phys)?;
 
             let new_node = unsafe { &mut *(virt.0 as *mut T) };
 
@@ -90,7 +91,7 @@ where
         } else {
             // pop a node from the free list
             let node_phys = self.free;
-            let node_virt = self.pager.get_virtual_address(&self.pager.kernel_address_space(), node_phys)?;
+            let node_virt = self.pager.get_virtual_address(&self.pager.kernel_address_space(), PageCreationFlags::KernelData, node_phys)?;
             unsafe {
                 let free_node = node_virt.0 as *mut FreeNode;
                 self.free = (*free_node).next;
@@ -140,7 +141,7 @@ mod tests {
         mock_pager.expect_get_page_mask().returning(||4095);
         mock_pager.expect_kernel_address_space()
             .return_const(crate::pager::TestAddressSpace);
-        mock_pager.expect_get_physical_address().returning(move |_, addr| {
+        mock_pager.expect_get_physical_address().returning(move |_, _, addr| {
             let phys_addr = if addr.0 == node1_address {
                 0x1000
             } else {
@@ -148,7 +149,7 @@ mod tests {
             };
             Ok(PhysicalAddress(phys_addr))
         });
-        mock_pager.expect_get_virtual_address().returning(move |_, addr| {
+        mock_pager.expect_get_virtual_address().returning(move |_, _, addr| {
             let virt_addr = if addr.0 == 0x1000 {
                 node1_address
             } else {
