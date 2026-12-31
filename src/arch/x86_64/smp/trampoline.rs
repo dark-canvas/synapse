@@ -121,13 +121,9 @@ global_asm!(
     "cpu_state_patch:",
     "    movq $0x1122334455667788, %rdx",  // full 64-bit CpuState pointer needs to be split...
     "    movl $0xc0000101, %ecx",          // IA32_GS_BASE (active gs base)
-    //"    movl $0xc0000102, %ecx",          // IA32_KERNEL_GS_BASE (inactive gs base)
     "    mov %edx, %eax",                  // lower 32-bits to eax
     "    shrq $32, %rdx",                  // uper 32-bits in edx
     "    wrmsr",
-
-    //"bootloader_config_patch:".
-    //"    movq $0x1122334455667788, %rbx",
 
     // jump into the rust entry code
     "ap_entry_patch:",
@@ -138,9 +134,10 @@ global_asm!(
     "    hlt",
     "    jmp .halt_loop",
  
-    // no need to define this as .data... it's just a single contiguous block 
+    // No need to define this as .data... it's just a single contiguous block 
     // copied into the SIPI vector location
-    // TODO/REVISIT: Have the APs load the exact same gdt as the BSP?
+    // NOTE: this is just temporary, in order to get the AP executing code in long mode.
+    // It will, ultimately, be replaced in gdt.rs, just like the BSP.
     ".balign 4",
     "gdt_start:",
     "    .quad 0x0000000000000000",

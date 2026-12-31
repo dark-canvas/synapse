@@ -21,6 +21,7 @@ use crate::arch::x86_64::cpu::CpuFeature;
 pub(crate) use crate::arch::x86_64::tsc::rdtsc;
 use crate::arch::x86_64::x2apic::timer::timer_init;
 use crate::idle::idle_task;
+use crate::pager::PageCreationFlags;
 use crate::pager::Pager as _;
 use crate::pager::VirtualAddress;
 use crate::scheduler::Scheduler as SchedulerInterface;
@@ -126,6 +127,7 @@ pub fn init_core(cpu_id: CpuId, config: &Config) {
         let cpu_config = cpu_state.get_bootloader_config().get_cpu_config();
         X86_PAGER.get().unwrap().free_virtual(
             &X86_PAGER.get().unwrap().kernel_address_space(),
+            PageCreationFlags::KernelCode,
             1, VirtualAddress(cpu_config.trampoline_address)).unwrap();
 
         X86_PAGER.get().unwrap().secure_kernel_memory()

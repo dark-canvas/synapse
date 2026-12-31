@@ -761,7 +761,7 @@ mod tests {
             .return_const(crate::pager::TestAddressSpace);
         pager
             .expect_get_virtual_address()
-            .returning(|_, _| Ok(VirtualAddress(0x2000)));
+            .returning(|_, _, _| Ok(VirtualAddress(0x2000)));
 
         let mut tree = RedBlackTree::<_, i32, i32>::new(&pager).unwrap();
         assert_eq!(tree.insert(1, 10), Err(ErrCode::OutOfMemory));

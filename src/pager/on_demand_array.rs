@@ -1,6 +1,6 @@
 use core::marker::PhantomData;
 use crate::errors::ErrCode;
-use crate::pager::Pager;
+use crate::pager::{PageCreationFlags, Pager};
 use crate::pager::VirtualAddress;
 
 pub struct OnDemandArray<P, T> {
@@ -31,7 +31,7 @@ where
         let offset = core::mem::size_of::<T>() * i;
         let base = self.base_address + offset;
         let length = core::mem::size_of::<T>();
-        match self.pager.ensure_mapped_range(&self.pager.kernel_address_space(), base, length) {
+        match self.pager.ensure_mapped_range(&self.pager.kernel_address_space(), PageCreationFlags::KernelData, base, length) {
             Ok(range) => unsafe {
                 // We could make zero'ing the memory optional, but it seems safer to just do it
                 if range.is_some() {
@@ -64,7 +64,7 @@ mod tests {
     use super::*;
     use mockall::predicate;
 
-    use crate::pager::{PhysicalAddress, TestAddressSpace, VirtualAddress};
+    use crate::pager::{PageCreationFlags, PhysicalAddress, TestAddressSpace, VirtualAddress};
     use crate::pager::MockPager;
     use crate::pager::test_helpers::TestPager;
     use crate::pager::test_helpers::PhysicalVirtualMapping;
@@ -90,11 +90,12 @@ mod tests {
         pager.expect_ensure_mapped_range()
             .with(
                 predicate::eq(TestAddressSpace),
+                predicate::eq(PageCreationFlags::KernelData),
                 predicate::eq(VirtualAddress(0x1000000)), 
                 predicate::eq(core::mem::size_of::<HalfPage>())
             )
             .times(1)
-            .returning(|_, _, _| Ok(None) );
+            .returning(|_, _, _, _| Ok(None) );
 
         let array = OnDemandArray::<_, HalfPage>::new(pager.get_mock(), VirtualAddress(0x1000000), 10);
         let result = array.get(0);
@@ -117,11 +118,12 @@ mod tests {
         pager.expect_ensure_mapped_range()
             .with(
                 predicate::eq(TestAddressSpace),
+                predicate::eq(PageCreationFlags::KernelData),
                 predicate::eq(VirtualAddress(base + offset)), 
                 predicate::eq(core::mem::size_of::<HalfPage>())
             )
             .times(1)
-            .returning(|_, _, _| Ok(None) );
+            .returning(|_, _, _, _| Ok(None) );
 
         let array = OnDemandArray::<_, HalfPage>::new(pager.get_mock(), VirtualAddress(base), 10);
         let result = array.get(6);
@@ -142,11 +144,12 @@ mod tests {
         pager.expect_ensure_mapped_range()
             .with(
                 predicate::eq(TestAddressSpace),
+                predicate::eq(PageCreationFlags::KernelData),
                 predicate::eq(VirtualAddress(base + offset)), 
                 predicate::eq(core::mem::size_of::<HalfPage>())
             )
             .times(1)
-            .returning(|_, _, _| Ok(None) );
+            .returning(|_, _, _, _| Ok(None) );
 
         let array = OnDemandArray::<_, HalfPage>::new(pager.get_mock(), VirtualAddress(base), 10);
         let result = array.get(3);
@@ -174,11 +177,12 @@ mod tests {
         pager.expect_ensure_mapped_range()
             .with(
                 predicate::eq(TestAddressSpace),
+                predicate::eq(PageCreationFlags::KernelData),
                 predicate::eq(VirtualAddress(base + offset)), 
                 predicate::eq(core::mem::size_of::<HalfPage>())
             )
             .times(1)
-            .returning(|_, _, _| Err(ErrCode::Unknown) );
+            .returning(|_, _, _, _| Err(ErrCode::Unknown) );
 
         let array = OnDemandArray::<_, HalfPage>::new(pager.get_mock(), VirtualAddress(base), 10);
         let result = array.get(3);

@@ -40,7 +40,7 @@
 //! page isn't yet used and is placed in the free list, to be used the next time an element is added to the list.
 
 // TODO: migrate any missing functionality (and the documentation above) to page_based::linked_list
-use crate::pager::Pager;
+use crate::pager::{PageCreationFlags, Pager};
 use crate::Address;
 use crate::errors::ErrCode;
 use core::mem;
@@ -91,7 +91,7 @@ impl<P: Pager, T> PageBasedList<P, T> {
             free_addr
         } else {
             let phys = self.pager.allocate_physical()?;
-            let virt = self.pager.get_virtual_address(&self.pager.kernel_address_space(), phys)?;
+            let virt = self.pager.get_virtual_address(&self.pager.kernel_address_space(), PageCreationFlags::KernelData, phys)?;
             
             let remaining = page_size - node_size;
             let num_additional = remaining / node_size;

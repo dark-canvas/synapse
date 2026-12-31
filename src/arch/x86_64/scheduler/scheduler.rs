@@ -20,11 +20,14 @@ use crate::arch::x86_64::pager::X86AddressSpace;
 use crate::arch::x86_64::rdtsc;
 use crate::errors::ErrCode;
 use crate::page_based::SortedList;
+use crate::pager::{PageCreationFlags, Pager as _};
 use crate::pager::VirtualAddress;
 use crate::scheduler::Scheduler as SchedulerInterface;
 use crate::scheduler::Task as TaskInterface;
 use crate::scheduler::TaskMap as _;
 use crate::scheduler::TaskState;
+
+const USERSPACE_STACK_TOP: VirtualAddress = VirtualAddress(0x0000_7FFF_FFFF_F000);
 
 // TODO: implement a yield_task() function that can be called from ring0
 // It would probably be another ContextSwitchSource (KernelYield) and 
@@ -44,6 +47,7 @@ static SCHEDULER_GET_NEXT_TASK_REF: unsafe extern "C" fn() = scheduler_get_next_
 pub struct Scheduler {
     tasks: TaskList<&'static Pager>,
     blocked_tasks: SortedList<&'static Pager, TscReading, TaskHandle>,
+    pager: &'static Pager,
 }
 
 #[allow(dead_code)]
@@ -54,18 +58,20 @@ impl Scheduler {
         let scheduler = Scheduler {
             tasks: TaskList::new(pager),
             blocked_tasks: SortedList::new(pager)?,
+            pager: pager,
         };
         // Create a task for what is running right now (i.e., the kernel).  We don't need to initialize 
         // the registers here, as the first time we yield, we'll save off the current state of the kernel.
+        // This also means the rsp will be pointing to the stack we allocated per CPU when configuring SMP.
+        // That means this task will be the only one that *isn't* making use of the Task::kernel_stack array.
         let mut task_map = GlobalData::get().task_map.lock().unwrap();
         let task = task_map.allocate().unwrap();
-        // TODO: need to initialize cr3, kernel_stack_pointer, rflags, cs and ss here!!!
         task.cr3 = X86_PAGER.get().unwrap().get_kernel_cr3();
         task.cs = RING_0_CODE_SELECTOR;
         task.ss = RING_0_DATA_SELECTOR;
         task.rflags = 0x202;
         task.state = TaskState::Ready;
-        // do we need to set kernel_stack_pointer for a kernel task?
+
         let cpu_state = CpuState::get_local_cpu_state();
         cpu_state.current_tid = task.get_handle();
         println!("Set current task ID to {} for CPU {}", cpu_state.current_tid, cpu_state.get_cpu_id());
@@ -106,8 +112,10 @@ impl SchedulerInterface for Scheduler {
         let mut task_map: crate::sync::cpu_mutex::CpuMutexGuard<'_, TaskMap<&'static Pager>> = GlobalData::get().task_map.lock().unwrap();
         let task: &mut Task = task_map.allocate().unwrap();
         drop(task_map);
-        task.initialize_user_task(entry, address_space);
-        // pager.create_address_space(task);  // sets cr3
+        // create an initial stack for this task
+        let stack_base = USERSPACE_STACK_TOP - self.pager.get_page_size();
+        self.pager.allocate_virtual(&address_space, PageCreationFlags::UserspaceData, 1, stack_base)?;
+        task.initialize_user_task(address_space, entry, USERSPACE_STACK_TOP);
         self.tasks.enqueue(task.get_handle()).unwrap();
         Ok(task.get_handle())
     }

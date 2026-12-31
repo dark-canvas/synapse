@@ -2,6 +2,7 @@ use x86_64::structures::paging::PageTable;
 
 use crate::{arch::x86_64::pager::physical_mirror, pager::AddressSpace};
 
+// REVISIT: should the address space have some indication of whether this is a userspace or kernel address space?
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct X86AddressSpace(u64);
 

@@ -88,7 +88,7 @@ impl TestPager {
 
     pub fn allow_get_virtual_address(&mut self) {
         let lambda_mappings = self.phys_to_virt_mappings.clone();
-        self.mock_pager.expect_get_virtual_address().returning(move |_, addr| {
+        self.mock_pager.expect_get_virtual_address().returning(move |_, _, addr| {
             for mapping in lambda_mappings.iter() {
                 if addr.0 >= mapping.phys_addr.0 && addr.0 < mapping.phys_addr.0 + 4096 {
                     let offset = addr - mapping.phys_addr;
@@ -102,7 +102,7 @@ impl TestPager {
 
     pub fn allow_get_physical_address(&mut self) {
         let lambda_mappings = self.phys_to_virt_mappings.clone();
-        self.mock_pager.expect_get_physical_address().returning(move |_, addr| {
+        self.mock_pager.expect_get_physical_address().returning(move |_, _, addr| {
             for mapping in lambda_mappings.iter() {
                 if addr.0 >= mapping.virt_addr.0 && addr.0 < mapping.virt_addr.0 + 4096 {
                     let offset = addr - mapping.virt_addr;
